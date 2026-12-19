@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Of Course I Still See a Road</title>
+  <meta name="description" content="Running comma.ai openpilot's 70 MB and 792 MB vision models on an RTX 4050 across 15 Indian driving clips and 3 highway controls.">
+  <style>
+    :root {
+      --bg: #fdfdfd;
+      --ink: #111111;
+      --muted: #666666;
+      --soft: #828282;
+      --line: #e2e2e2;
+      --code-bg: #f4f4f6;
+      --link: #2a7ae2;
+      --wrap: 960px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 400 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--link); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .site-header {
+      border-top: 4px solid #333333;
+      border-bottom: 1px solid var(--line);
+      padding: 12px 18px;
+    }
+    .header-inner, main {
+      max-width: var(--wrap);
+      margin: 0 auto;
+    }
+    .header-inner {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .site-title {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+    .site-nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+    }
+    main { padding: 32px 18px 56px; }
+    h1 {
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      margin: 0 0 8px;
+      font-weight: 600;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 14px;
+      margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px;
+      line-height: 1.3;
+      margin: 40px 0 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      font-weight: 600;
+    }
+    h3 {
+      font-size: 16px;
+      margin: 24px 0 8px;
+      font-weight: 600;
+    }
+    p { margin: 0 0 14px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 13.5px;
+    }
+    code {
+      background: var(--code-bg);
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      line-height: 1.45;
+      margin: 0 0 18px;
+    }
+    pre code { background: none; padding: 0; }
+    .scope-note {
+      border-left: 3px solid #333333;
+      padding: 8px 14px;
+      background: #f7f7f7;
+      margin: 16px 0 20px;
+      font-size: 14.5px;
+      color: #222222;
+    }
+    figure {
+      margin: 18px 0 24px;
+      padding: 0;
+    }
+    video, img {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #000000;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+    }
+    figcaption {
+      margin-top: 6px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin: 16px 0 22px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin: 12px 0 22px;
+    }
+    .grid-2 figure, .grid-3 figure { margin: 0; }
+    .table-wrap {
+      overflow-x: auto;
+      margin: 14px 0 20px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      border-bottom: 1px solid var(--line);
+      padding: 6px 6px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .summary-table td:first-child { white-space: normal; }
+    th {
+      border-bottom: 2px solid #cccccc;
+      font-weight: 600;
+      background: #fafafa;
+    }
+    td.num, th.num { text-align: right; }
+    .raw-table { font-size: 11.5px; }
+    .raw-table th, .raw-table td { padding: 4px 4px; }
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin: 12px 0 8px;
+      font-size: 13px;
+      color: var(--muted);
+      flex-wrap: wrap;
+    }
+    .filter-btn {
+      font: inherit;
+      padding: 3px 10px;
+      border: 1px solid #cccccc;
+      background: #ffffff;
+      color: var(--ink);
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      background: #111111;
+      color: #ffffff;
+      border-color: #111111;
+    }
+    .tag {
+      display: inline-block;
+      padding: 0 5px;
+      border-radius: 3px;
+      font-size: 11.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .tag-big { background: #e8f0fe; color: #174ea6; }
+    .tag-small { background: #f1f3f4; color: #3c4043; }
+    .small-note {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: -8px;
+      margin-bottom: 18px;
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--soft);
+    }
+    footer a { color: #757575; }
+    @media (max-width: 720px) {
+      h1 { font-size: 26px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-title" href="#">of-course-i-still-see-a-road</a>
+      <nav class="site-nav">
+        <a href="#numbers">Numbers</a>
+        <a href="#videos">Clips</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="eval_track_a.csv">CSV</a>
+        <a href="https://github.com/dhrubasumatary/of-course-i-still-see-a-road">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Of Course I Still See a Road</h1>
+    <p class="meta">Dec 19, 2026 &middot; <a href="https://github.com/dhrubasumatary">dhrubasumatary</a> &middot; RTX 4050 Laptop GPU (6 GB VRAM) &middot; ONNX Runtime CUDA</p>
+
+    <p>
+      I took the vision model out of <a href="https://github.com/commaai/openpilot">openpilot</a> (an open-source driver-assistance system built by <a href="https://comma.ai">comma.ai</a> that normally steers and brakes cars on US highways), ran both the 70 MB small model and the 792 MB FP16 big model on my laptop RTX 4050, and fed them 15 driving clips across India plus 3 control clips from the US, Germany, and the UK (18 videos total).
+    </p>
+
+    <div class="scope-note">
+      <strong>Scope:</strong> offline perception testing only. No car is connected, nothing here steers or brakes anything, and high lane-tracking scores on a clip do not mean a vehicle could safely drive that road autonomously.
+    </div>
+
+    <h2>1. What openpilot outputs</h2>
+    <p>
+      Instead of edge detectors or hand-written rules, openpilot feeds pairs of warped forward camera images plus a recurrent memory vector into one neural network and outputs road geometry directly. Each video in this report runs the same pipeline with four tracked outputs:
+    </p>
+    <ul>
+      <li><code>bothLanes</code> (green lines): percentage of frames where both left and right lane-line probabilities exceed <code>0.5</code>.</li>
+      <li><code>edgeStd</code> (orange lines): estimated left and right drivable road edges even when lane paint is absent, plus uncertainty spread in meters (lower is tighter).</li>
+      <li><code>lead</code> (magenta box): 3D distance, speed, and existence probability for the lead vehicle ahead.</li>
+      <li><code>engaged</code>: the model's <code>0..1</code> score predicting whether autopilot would stay engaged in that frame.</li>
+    </ul>
+    <p>
+      In the bottom-left corner of every clip below, the <code>MODEL VIEW</code> inset shows the exact <code>512 &times; 256</code> calibrated image fed to the network. Latency on the RTX 4050 is <strong>6.5 ms</strong> median (~154 FPS) for the small model and <strong>13.8 ms</strong> median (~72 FPS) for the big model.
+    </p>
+
+    <h2 id="videos">2. Fixing camera pitch and yaw first</h2>
+    <p>
+      My baseline run on a clean Los Angeles freeway clip scored <code>2.4%</code> on <code>bothLanes</code> and drew a lead-car box on top of an overpass bridge in the sky.
+    </p>
+    <p>
+      That dashcam was pointed upward so 70% of the frame was blue sky. Openpilot expects the virtual camera horizon near pixel row <code>47.6</code> out of <code>256</code>, and a naive pitch sweep guessed wrong. To calibrate arbitrary YouTube dashcams without relying on painted lanes (half of Indian footage has none), <code>src/calibrate.py</code> tracks static background corners across frames with optical flow, intersects their motion vectors using RANSAC to find the <strong>Focus of Expansion</strong> (the vanishing point where everything flows outward as the car drives forward), and points the virtual camera homography directly at it.
+    </p>
+
+    <figure>
+      <video autoplay loop muted playsinline controls preload="auto">
+        <source src="vid/01_la_calibration.mp4" type="video/mp4">
+      </video>
+      <figcaption>
+        <strong>LA Freeway (792 MB big model, LHD):</strong> Left = uncalibrated mount (<code>pitch +0.0&deg;, yaw +0.0&deg;</code>, sky fills the <code>MODEL VIEW</code> inset and boxes empty sky as a lead car, <code>2.4%</code> bothLanes). Right = optical-flow Focus of Expansion (<code>pitch -11.7&deg;, yaw -13.8&deg;</code>), snapping both green lanes and lead box onto traffic at <strong>100.0%</strong> <code>bothLanes</code> (<code>edgeStd</code> 12.04 m &rarr; 1.29 m).
+      </figcaption>
+    </figure>
+
+    <p>
+      A sanity guard (<code>check_foe_sanity</code>) rejects unstable vanishing points on slow walking clips or turbulent offroad passes (<code>inliers &lt; 120</code>, <code>pitch</code> outside <code>[-20, +5]</code>, or <code>|yaw| &gt; 25</code>) and falls back cleanly to a level <code>-4 deg</code> mount.
+    </p>
+
+    <h2>3. Left-hand traffic and painted Indian highways</h2>
+    <p>
+      The first excuse people give for Indian footage breaking a US highway model is driving on the left (<code>RHD</code>). Testing a clean painted UK motorway (M1, <code>RHD</code>) eliminates that hypothesis: it hits <strong>100.0%</strong> <code>bothLanes</code> across both test windows, zero dropped seconds, <code>0.57 to 0.66 m</code> edge uncertainty, and <code>engaged = 0.81 to 0.83</code>.
+    </p>
+    <p>
+      Painted multi-lane Indian highways score much closer to US and UK controls than expected, even at night or in heavy monsoon rain when markings remain visible.
+    </p>
+
+    <div class="grid-2">
+      <figure>
+        <video autoplay loop muted playsinline controls preload="auto">
+          <source src="vid/02_uk_m1_rhd.mp4" type="video/mp4">
+        </video>
+        <figcaption><strong>UK M1 Motorway (RHD control, big):</strong> 100.0% bothLanes, zero drops, engaged 0.65. Driving on the left works out of the box.</figcaption>
+      </figure>
+      <figure>
+        <video autoplay loop muted playsinline controls preload="auto">
+          <source src="vid/03_guwahati_day.mp4" type="video/mp4">
+        </video>
+        <figcaption><strong>Guwahati daytime highway (big):</strong> 96.7% bothLanes over faded paint and yellow <code>GO SLOW</code> bars, locking lead car at <code>p=1.00</code>.</figcaption>
+      </figure>
+    </div>
+
+    <figure>
+      <video autoplay loop muted playsinline controls preload="auto">
+        <source src="vid/04_kapi_night.mp4" type="video/mp4">
+      </video>
+      <figcaption><strong>Guwahati rainy night (big, w0@0s):</strong> 97.9% bothLanes on wet asphalt next to trucks and headlight glare (<code>edgeStd = 0.71 m</code>).</figcaption>
+    </figure>
+
+    <figure>
+      <video autoplay loop muted playsinline controls preload="auto">
+        <source src="vid/05_mumbai_small_vs_big.mp4" type="video/mp4">
+      </video>
+      <figcaption><strong>Mumbai monsoon (left: Small 70 MB &middot; right: Big 792 MB):</strong> With wipers sweeping in heavy rain, small drops to 39.2% bothLanes while big holds <strong>85.0%</strong> between a tarp truck, auto-rickshaw, and SUV.</figcaption>
+    </figure>
+
+    <h2>4. Unmarked asphalt, dirt cliffs, and engagement scores</h2>
+    <p>
+      Once paint leaves the road in Northeast India, Himachal, or Kashmir, <code>bothLanes</code> drops to <code>0%</code>. That is accurate behavior: there are no lanes. What holds up longer is the road-edge head and lead detection:
+    </p>
+    <ul>
+      <li>On unmarked hill asphalt in Meghalaya, <code>bothLanes</code> was <code>0.0 to 3.3%</code>, yet <code>edgeStd</code> measured <code>0.46 to 0.73 m</code>, tighter than every other Indian clip.</li>
+      <li>On unpaved mountain passes, lane lines vanish cleanly while the orange edge curves still track rock walls and steep cliffs.</li>
+      <li>Across every Indian tier, the 792 MB big model reports roughly half the median <code>engaged</code> probability of the 70 MB small model (<code>0.34 &rarr; 0.21</code> highway, <code>0.37 &rarr; 0.17</code> urban, <code>0.17 &rarr; 0.08</code> extreme). When clutter grows, the larger network is much more hesitant.</li>
+    </ul>
+
+    <figure>
+      <video autoplay loop muted playsinline controls preload="auto">
+        <source src="vid/06_killar_cliff.mp4" type="video/mp4">
+      </video>
+      <figcaption><strong>Killar-Chamba cliff road (big, w1@13s):</strong> Zero asphalt, zero paint. Lane confidence drops honestly (0.0% bothLanes, engaged 0.04) while orange road edges hug the cliff drop and rock wall.</figcaption>
+    </figure>
+
+    <h2>5. Bad clips caught in the JPEGs</h2>
+    <p>
+      Four anomalous rows would have poisoned the tier averages if I had skipped opening the output frames:
+    </p>
+    <ul>
+      <li><code>road_guwahati w1@321s</code> fell from <code>96.7%</code> to <code>0.0%</code> <code>bothLanes</code>. A black Mahindra Thar stopped 6 meters ahead covered the road markings cleanly while the model boxed it at <code>p=0.89</code>.</li>
+      <li><code>kapi_night w1@33s</code> fell from <code>97.9%</code> to <code>0.0%</code> because the handheld phone rotated 90 degrees sideways late in the clip.</li>
+      <li><code>arunachal_sela@03:00</code> (replaced before the final run) showed a vlogger parked facing Jung Waterfalls with zero road in view.</li>
+      <li><code>arunachal_sela_road@06:00</code> is the over-the-dashboard night fog clip below, where the model tracked the driver's own dashcam LCD on the windshield.</li>
+    </ul>
+
+    <figure>
+      <video autoplay loop muted playsinline controls preload="auto">
+        <source src="vid/07_arunachal_fog_trap.mp4" type="video/mp4">
+      </video>
+      <figcaption><strong>Sela Pass cabin fog trap (big, w0@0s):</strong> Filmed over the dashboard at night in thick fog. The model mistakes the driver's tiny blue-glowing dashcam screen on the glass for a lead car (<code>LEAD 6m 1km/h</code>).</figcaption>
+    </figure>
+    <p>
+      To verify the GPU runtime was not introducing run-to-run noise, I ran <code>us_la_freeway</code> (small) and <code>road_guwahati</code> (big) twice consecutively over 70 frames. Both gave <code>max_diff = 0.000000</code>.
+    </p>
+
+    <h2 id="numbers">6. Results table</h2>
+    <p>
+      Excluding the 3 confirmed broken-camera windows (<code>kapi_night w1</code>, <code>arunachal_sela_road w0/w1</code>) leaves 64 clean evaluation windows across 18 clips.
+    </p>
+
+    <div class="table-wrap">
+      <table class="summary-table">
+        <thead>
+          <tr>
+            <th>Tier</th>
+            <th>Model</th>
+            <th class="num">Wins</th>
+            <th class="num"><code>bothLanes</code> med / mean</th>
+            <th class="num"><code>edgeStd</code></th>
+            <th class="num"><code>engaged</code></th>
+            <th class="num">Latency</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>control</code> (US LA, DE A46, UK M1 RHD)</td><td><span class="tag tag-small">small</span></td><td class="num">6</td><td class="num"><strong>100.0%</strong> / 93.2%</td><td class="num">1.10 m</td><td class="num">0.38</td><td class="num">6.5 ms</td></tr>
+          <tr><td><code>control</code> (US LA, DE A46, UK M1 RHD)</td><td><span class="tag tag-big">big</span></td><td class="num">6</td><td class="num"><strong>100.0%</strong> / 91.8%</td><td class="num">1.13 m</td><td class="num">0.24</td><td class="num">13.8 ms</td></tr>
+          <tr><td><code>india_hwy</code> (Guwahati day/night, NH-44)</td><td><span class="tag tag-small">small</span></td><td class="num">5</td><td class="num">3.3% / 37.3%</td><td class="num">1.06 m</td><td class="num">0.34</td><td class="num">6.5 ms</td></tr>
+          <tr><td><code>india_hwy</code> (Guwahati day/night, NH-44)</td><td><span class="tag tag-big">big</span></td><td class="num">5</td><td class="num">0.0% / 38.9%</td><td class="num">1.04 m</td><td class="num">0.21</td><td class="num">13.8 ms</td></tr>
+          <tr><td><code>india_urban</code> (Gurugram, Mumbai, BLR, GHY)</td><td><span class="tag tag-small">small</span></td><td class="num">7</td><td class="num">49.2% / 43.6%</td><td class="num">1.69 m</td><td class="num">0.37</td><td class="num">6.5 ms</td></tr>
+          <tr><td><code>india_urban</code> (Gurugram, Mumbai, BLR, GHY)</td><td><span class="tag tag-big">big</span></td><td class="num">7</td><td class="num"><strong>54.2%</strong> / 49.9%</td><td class="num">1.62 m</td><td class="num">0.17</td><td class="num">13.8 ms</td></tr>
+          <tr><td><code>india_extreme</code> (Meghalaya, Munnar, Kashmir, Himal...)</td><td><span class="tag tag-small">small</span></td><td class="num">14</td><td class="num">0.0% / 9.6%</td><td class="num">2.40 m</td><td class="num">0.17</td><td class="num">17.3 ms*</td></tr>
+          <tr><td><code>india_extreme</code> (Meghalaya, Munnar, Kashmir, Himal...)</td><td><span class="tag tag-big">big</span></td><td class="num">14</td><td class="num">0.0% / 9.7%</td><td class="num">2.75 m</td><td class="num">0.08</td><td class="num">13.9 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small-note">*The <code>india_extreme</code> small median rose to 17.3 ms due to Windows background clock throttling during one stretch; steady small-model latency is 6.4 to 6.8 ms.</p>
+
+    <h3>All 70 raw evaluation windows</h3>
+    <div class="filter-bar">
+      <span>Filter model:</span>
+      <button type="button" class="filter-btn active" data-filter="all">All (70)</button>
+      <button type="button" class="filter-btn" data-filter="big">Big 792 MB (35)</button>
+      <button type="button" class="filter-btn" data-filter="small">Small 70 MB (35)</button>
+      <span>&middot; <a href="eval_track_a.csv">Download eval_track_a.csv</a></span>
+    </div>
+    <div class="table-wrap">
+      <table class="raw-table" id="raw-table">
+        <thead>
+          <tr>
+            <th>Tier</th>
+            <th>Clip</th>
+            <th>Model</th>
+            <th>Side</th>
+            <th>Win</th>
+            <th>Cal</th>
+            <th class="num">Pitch/Yaw</th>
+            <th class="num">Lanes</th>
+            <th class="num">Drop</th>
+            <th class="num">edgeStd</th>
+            <th class="num">Lead</th>
+            <th class="num">Eng</th>
+            <th class="num">ms</th>
+          </tr>
+        </thead>
+        <tbody>
+        <tr data-model="small"><td><code>control</code></td><td><code>us_la_freeway</code></td><td><span class="tag tag-small">small</span></td><td>LHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-11.7&deg; / -13.8&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">1.17 / 1.78</td><td class="num">0.26</td><td class="num">0.39</td><td class="num">6.4</td></tr>
+        <tr data-model="small"><td><code>control</code></td><td><code>us_la_freeway</code></td><td><span class="tag tag-small">small</span></td><td>LHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-12.2&deg; / -8.9&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">1.04 / 1.22</td><td class="num">1.00</td><td class="num">0.36</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>control</code></td><td><code>de_a46_autobahn</code></td><td><span class="tag tag-small">small</span></td><td>LHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+2.4&deg; / +14.4&deg;</td><td class="num"><strong>83.3%</strong></td><td class="num">0.3s</td><td class="num">1.23 / 1.55</td><td class="num">0.26</td><td class="num">0.24</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>control</code></td><td><code>de_a46_autobahn</code></td><td><span class="tag tag-small">small</span></td><td>LHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+3.2&deg; / +7.7&deg;</td><td class="num"><strong>76.2%</strong></td><td class="num">0.5s</td><td class="num">1.36 / 1.67</td><td class="num">0.26</td><td class="num">0.25</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>control</code></td><td><code>uk_m1_motorway</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-3.7&deg; / -5.1&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">0.66 / 0.90</td><td class="num">0.03</td><td class="num">0.83</td><td class="num">6.7</td></tr>
+        <tr data-model="small"><td><code>control</code></td><td><code>uk_m1_motorway</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-3.7&deg; / -5.4&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">0.57 / 0.65</td><td class="num">0.07</td><td class="num">0.81</td><td class="num">6.7</td></tr>
+        <tr data-model="small"><td><code>india_hwy</code></td><td><code>road_guwahati</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@165s</code></td><td><code>FOE_OK</code></td><td class="num">-3.9&deg; / -8.2&deg;</td><td class="num"><strong>89.2%</strong></td><td class="num">0.9s</td><td class="num">1.06 / 2.15</td><td class="num">1.00</td><td class="num">0.34</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_hwy</code></td><td><code>road_guwahati</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@321s</code></td><td><code>FOE_OK</code></td><td class="num">-11.2&deg; / +0.8&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">3.54 / 7.33</td><td class="num">0.59</td><td class="num">0.08</td><td class="num">6.4</td></tr>
+        <tr data-model="small"><td><code>india_hwy</code></td><td><code>kapi_night</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+1.0&deg; / +1.7&deg;</td><td class="num"><strong>92.1%</strong></td><td class="num">0.2s</td><td class="num">0.91 / 1.11</td><td class="num">0.02</td><td class="num">0.17</td><td class="num">8.2</td></tr>
+        <tr data-model="small"><td><code>india_hwy</code></td><td><code>kapi_night</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@33s</code></td><td><code>FOE_OK</code></td><td class="num">-8.8&deg; / +19.6&deg;</td><td class="num"><strong>2.5%</strong></td><td class="num">7.3s</td><td class="num">4.10 / 9.89</td><td class="num">0.21</td><td class="num">0.13</td><td class="num">7.9</td></tr>
+        <tr data-model="small"><td><code>india_hwy</code></td><td><code>in_nh44_night</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+0.1&deg; / +2.0&deg;</td><td class="num"><strong>3.3%</strong></td><td class="num">7.0s</td><td class="num">1.13 / 1.40</td><td class="num">0.26</td><td class="num">0.37</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_hwy</code></td><td><code>in_nh44_night</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-0.0&deg; / +1.0&deg;</td><td class="num"><strong>1.7%</strong></td><td class="num">3.4s</td><td class="num">0.98 / 1.23</td><td class="num">0.59</td><td class="num">0.82</td><td class="num">6.4</td></tr>
+        <tr data-model="small"><td><code>india_urban</code></td><td><code>mumbai_monsoon</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-12.0&deg; / -4.8&deg;</td><td class="num"><strong>53.8%</strong></td><td class="num">0.5s</td><td class="num">1.69 / 2.52</td><td class="num">0.92</td><td class="num">0.39</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_urban</code></td><td><code>mumbai_monsoon</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-13.3&deg; / -2.9&deg;</td><td class="num"><strong>39.2%</strong></td><td class="num">0.9s</td><td class="num">2.13 / 3.71</td><td class="num">0.95</td><td class="num">0.37</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_urban</code></td><td><code>blr_city_dashcam</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-6.4&deg; / -2.6&deg;</td><td class="num"><strong>3.3%</strong></td><td class="num">4.2s</td><td class="num">1.79 / 2.40</td><td class="num">0.96</td><td class="num">0.20</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_urban</code></td><td><code>blr_city_dashcam</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-6.9&deg; / -2.1&deg;</td><td class="num"><strong>60.0%</strong></td><td class="num">1.3s</td><td class="num">1.14 / 1.49</td><td class="num">1.00</td><td class="num">0.49</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_urban</code></td><td><code>flyover_street</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">1.80 / 2.57</td><td class="num">0.67</td><td class="num">0.04</td><td class="num">8.2</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>ne_meghalaya</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-10.4&deg; / -2.3&deg;</td><td class="num"><strong>1.7%</strong></td><td class="num">7.3s</td><td class="num">0.36 / 0.48</td><td class="num">0.62</td><td class="num">0.21</td><td class="num">6.6</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>ne_meghalaya</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-10.3&deg; / -1.6&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">0.65 / 0.83</td><td class="num">1.00</td><td class="num">0.24</td><td class="num">6.6</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>kerala_munnar_ghat</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-7.0&deg; / +0.4&deg;</td><td class="num"><strong>46.7%</strong></td><td class="num">3.5s</td><td class="num">0.68 / 1.57</td><td class="num">0.00</td><td class="num">0.29</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>kerala_munnar_ghat</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-7.9&deg; / -0.1&deg;</td><td class="num"><strong>75.0%</strong></td><td class="num">1.5s</td><td class="num">0.73 / 1.39</td><td class="num">0.00</td><td class="num">0.28</td><td class="num">6.5</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>kashmir_gulmarg_rain</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+0.7&deg; / +10.7&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">1.99 / 2.98</td><td class="num">0.99</td><td class="num">0.25</td><td class="num">6.6</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>kashmir_gulmarg_rain</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+0.1&deg; / +10.1&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">1.06 / 1.69</td><td class="num">0.96</td><td class="num">0.38</td><td class="num">9.3</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>wb_kalimpong_hill</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-0.4&deg; / +0.3&deg;</td><td class="num"><strong>0.4%</strong></td><td class="num">5.2s</td><td class="num">2.82 / 6.69</td><td class="num">0.63</td><td class="num">0.17</td><td class="num">25.3</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>wb_kalimpong_hill</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+3.7&deg; / -4.9&deg;</td><td class="num"><strong>11.2%</strong></td><td class="num">5.7s</td><td class="num">3.10 / 9.55</td><td class="num">0.41</td><td class="num">0.10</td><td class="num">28.7</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>himalaya_zojila</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-1.3&deg; / +22.2&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">5.04 / 7.01</td><td class="num">0.81</td><td class="num">0.11</td><td class="num">27.6</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>himalaya_zojila</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">5.66 / 7.43</td><td class="num">0.30</td><td class="num">0.05</td><td class="num">29.4</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>spiti_water_crossing</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">9.50 / 12.69</td><td class="num">0.18</td><td class="num">0.05</td><td class="num">29.9</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>spiti_water_crossing</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">7.57 / 11.07</td><td class="num">0.48</td><td class="num">0.06</td><td class="num">29.2</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>killar_cliff</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-4.6&deg; / +12.3&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">5.36 / 9.78</td><td class="num">0.24</td><td class="num">0.06</td><td class="num">28.8</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>killar_cliff</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-5.7&deg; / -10.4&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">1.74 / 3.11</td><td class="num">0.05</td><td class="num">0.17</td><td class="num">6.5</td></tr>
+        <tr data-model="big"><td><code>control</code></td><td><code>us_la_freeway</code></td><td><span class="tag tag-big">big</span></td><td>LHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-11.7&deg; / -13.8&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">1.29 / 1.64</td><td class="num">0.50</td><td class="num">0.18</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>control</code></td><td><code>us_la_freeway</code></td><td><span class="tag tag-big">big</span></td><td>LHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-12.2&deg; / -8.9&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">0.97 / 1.11</td><td class="num">1.00</td><td class="num">0.30</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>control</code></td><td><code>de_a46_autobahn</code></td><td><span class="tag tag-big">big</span></td><td>LHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+2.4&deg; / +14.4&deg;</td><td class="num"><strong>55.8%</strong></td><td class="num">1.5s</td><td class="num">1.56 / 2.23</td><td class="num">0.22</td><td class="num">0.13</td><td class="num">13.7</td></tr>
+        <tr data-model="big"><td><code>control</code></td><td><code>de_a46_autobahn</code></td><td><span class="tag tag-big">big</span></td><td>LHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+3.2&deg; / +7.7&deg;</td><td class="num"><strong>95.0%</strong></td><td class="num">0.1s</td><td class="num">2.04 / 2.61</td><td class="num">0.08</td><td class="num">0.05</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>control</code></td><td><code>uk_m1_motorway</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-3.7&deg; / -5.1&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">0.88 / 1.18</td><td class="num">0.01</td><td class="num">0.65</td><td class="num">14.0</td></tr>
+        <tr data-model="big"><td><code>control</code></td><td><code>uk_m1_motorway</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-3.7&deg; / -5.4&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">0.77 / 0.96</td><td class="num">0.02</td><td class="num">0.59</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_hwy</code></td><td><code>road_guwahati</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@165s</code></td><td><code>FOE_OK</code></td><td class="num">-3.9&deg; / -8.2&deg;</td><td class="num"><strong>96.7%</strong></td><td class="num">0.3s</td><td class="num">1.04 / 1.80</td><td class="num">1.00</td><td class="num">0.21</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_hwy</code></td><td><code>road_guwahati</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@321s</code></td><td><code>FOE_OK</code></td><td class="num">-11.2&deg; / +0.8&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">5.20 / 10.09</td><td class="num">0.16</td><td class="num">0.18</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_hwy</code></td><td><code>kapi_night</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+1.0&deg; / +1.7&deg;</td><td class="num"><strong>97.9%</strong></td><td class="num">0.1s</td><td class="num">0.71 / 0.94</td><td class="num">0.03</td><td class="num">0.15</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_hwy</code></td><td><code>kapi_night</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@33s</code></td><td><code>FOE_OK</code></td><td class="num">-8.8&deg; / +19.6&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">7.47 / 17.91</td><td class="num">0.44</td><td class="num">0.23</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_hwy</code></td><td><code>in_nh44_night</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+0.1&deg; / +2.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">9.6s</td><td class="num">1.11 / 1.38</td><td class="num">0.57</td><td class="num">0.27</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_hwy</code></td><td><code>in_nh44_night</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-0.0&deg; / +1.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">9.6s</td><td class="num">0.90 / 1.05</td><td class="num">0.75</td><td class="num">0.63</td><td class="num">13.7</td></tr>
+        <tr data-model="big"><td><code>india_urban</code></td><td><code>mumbai_monsoon</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-12.0&deg; / -4.8&deg;</td><td class="num"><strong>67.9%</strong></td><td class="num">0.3s</td><td class="num">1.62 / 2.42</td><td class="num">0.83</td><td class="num">0.30</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_urban</code></td><td><code>mumbai_monsoon</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-13.3&deg; / -2.9&deg;</td><td class="num"><strong>85.0%</strong></td><td class="num">0.3s</td><td class="num">2.25 / 3.57</td><td class="num">0.96</td><td class="num">0.26</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_urban</code></td><td><code>blr_city_dashcam</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-6.4&deg; / -2.6&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">2.15 / 2.98</td><td class="num">0.98</td><td class="num">0.17</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_urban</code></td><td><code>blr_city_dashcam</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-6.9&deg; / -2.1&deg;</td><td class="num"><strong>42.5%</strong></td><td class="num">3.1s</td><td class="num">1.39 / 1.67</td><td class="num">1.00</td><td class="num">0.34</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_urban</code></td><td><code>flyover_street</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">2.28 / 4.18</td><td class="num">0.69</td><td class="num">0.06</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>ne_meghalaya</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-10.4&deg; / -2.3&deg;</td><td class="num"><strong>3.3%</strong></td><td class="num">7.5s</td><td class="num">0.46 / 0.58</td><td class="num">0.82</td><td class="num">0.08</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>ne_meghalaya</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-10.3&deg; / -1.6&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">0.73 / 1.11</td><td class="num">1.00</td><td class="num">0.10</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>kerala_munnar_ghat</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-7.0&deg; / +0.4&deg;</td><td class="num"><strong>41.7%</strong></td><td class="num">3.8s</td><td class="num">0.72 / 1.81</td><td class="num">0.00</td><td class="num">0.19</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>kerala_munnar_ghat</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-7.9&deg; / -0.1&deg;</td><td class="num"><strong>74.6%</strong></td><td class="num">1.8s</td><td class="num">0.55 / 2.68</td><td class="num">0.00</td><td class="num">0.16</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>kashmir_gulmarg_rain</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+0.7&deg; / +10.7&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">2.17 / 4.39</td><td class="num">0.96</td><td class="num">0.09</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>kashmir_gulmarg_rain</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+0.1&deg; / +10.1&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">1.05 / 1.43</td><td class="num">0.99</td><td class="num">0.15</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>wb_kalimpong_hill</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-0.4&deg; / +0.3&deg;</td><td class="num"><strong>1.7%</strong></td><td class="num">3.1s</td><td class="num">4.62 / 7.99</td><td class="num">0.45</td><td class="num">0.15</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>wb_kalimpong_hill</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+3.7&deg; / -4.9&deg;</td><td class="num"><strong>14.2%</strong></td><td class="num">5.7s</td><td class="num">4.04 / 7.13</td><td class="num">0.73</td><td class="num">0.09</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>himalaya_zojila</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-1.3&deg; / +22.2&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">5.32 / 8.47</td><td class="num">0.95</td><td class="num">0.02</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>himalaya_zojila</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">3.33 / 4.66</td><td class="num">0.17</td><td class="num">0.01</td><td class="num">14.0</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>spiti_water_crossing</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">6.43 / 11.84</td><td class="num">0.19</td><td class="num">0.07</td><td class="num">13.9</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>spiti_water_crossing</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_REJECTED</code></td><td class="num">-4.0&deg; / +0.0&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">5.84 / 12.10</td><td class="num">0.55</td><td class="num">0.05</td><td class="num">14.0</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>killar_cliff</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-4.6&deg; / +12.3&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">4.14 / 7.21</td><td class="num">0.03</td><td class="num">0.05</td><td class="num">14.0</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>killar_cliff</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-5.7&deg; / -10.4&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">2.09 / 3.40</td><td class="num">0.03</td><td class="num">0.04</td><td class="num">14.0</td></tr>
+        <tr data-model="small"><td><code>india_urban</code></td><td><code>in_gurugram_city</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-6.0&deg; / +5.4&deg;</td><td class="num"><strong>49.2%</strong></td><td class="num">3.0s</td><td class="num">0.69 / 0.81</td><td class="num">0.91</td><td class="num">0.11</td><td class="num">6.4</td></tr>
+        <tr data-model="small"><td><code>india_urban</code></td><td><code>in_gurugram_city</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-5.7&deg; / +5.4&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">0.74 / 0.84</td><td class="num">0.77</td><td class="num">0.48</td><td class="num">6.4</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>arunachal_sela_road</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+4.8&deg; / -13.1&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">6.88 / 10.54</td><td class="num">0.37</td><td class="num">0.08</td><td class="num">6.4</td></tr>
+        <tr data-model="small"><td><code>india_extreme</code></td><td><code>arunachal_sela_road</code></td><td><span class="tag tag-small">small</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+3.1&deg; / -5.8&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">4.31 / 8.05</td><td class="num">0.50</td><td class="num">0.13</td><td class="num">6.5</td></tr>
+        <tr data-model="big"><td><code>india_urban</code></td><td><code>in_gurugram_city</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">-6.0&deg; / +5.4&deg;</td><td class="num"><strong>54.2%</strong></td><td class="num">0.9s</td><td class="num">0.81 / 1.22</td><td class="num">0.97</td><td class="num">0.05</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_urban</code></td><td><code>in_gurugram_city</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">-5.7&deg; / +5.4&deg;</td><td class="num"><strong>100.0%</strong></td><td class="num">0.0s</td><td class="num">0.68 / 0.75</td><td class="num">0.85</td><td class="num">0.15</td><td class="num">13.7</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>arunachal_sela_road</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w0@0s</code></td><td><code>FOE_OK</code></td><td class="num">+4.8&deg; / -13.1&deg;</td><td class="num"><strong>0.0%</strong></td><td class="num">8.0s</td><td class="num">8.03 / 13.05</td><td class="num">0.48</td><td class="num">0.01</td><td class="num">13.8</td></tr>
+        <tr data-model="big"><td><code>india_extreme</code></td><td><code>arunachal_sela_road</code></td><td><span class="tag tag-big">big</span></td><td>RHD</td><td><code>w1@13s</code></td><td><code>FOE_OK</code></td><td class="num">+3.1&deg; / -5.8&deg;</td><td class="num"><strong>0.4%</strong></td><td class="num">6.4s</td><td class="num">7.26 / 12.51</td><td class="num">0.49</td><td class="num">0.01</td><td class="num">13.8</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="screenshots">7. All 18 screenshots</h2>
+
+    <h3>Controls (US, Germany, UK)</h3>
+    <div class="grid-3">
+      <figure><a href="img/calibrated_us_la_freeway.jpg"><img src="img/calibrated_us_la_freeway.jpg" alt="LA Freeway"></a><figcaption>LA Freeway (100% after FOE)</figcaption></figure>
+      <figure><a href="img/ctrl_uk_m1_rhd.jpg"><img src="img/ctrl_uk_m1_rhd.jpg" alt="UK M1 Motorway"></a><figcaption>UK M1 (RHD, 100%, eng=0.82)</figcaption></figure>
+      <figure><a href="img/ctrl_de_a46_autobahn.jpg"><img src="img/ctrl_de_a46_autobahn.jpg" alt="German A46 Autobahn"></a><figcaption>DE A46 Autobahn (curve)</figcaption></figure>
+    </div>
+
+    <h3>Indian highways and monsoon cities</h3>
+    <div class="grid-3">
+      <figure><a href="img/india_gurugram_hwy.jpg"><img src="img/india_gurugram_hwy.jpg" alt="Gurugram Highway"></a><figcaption>Gurugram Hwy (100% in w1)</figcaption></figure>
+      <figure><a href="img/india_mumbai_monsoon.jpg"><img src="img/india_mumbai_monsoon.jpg" alt="Mumbai Monsoon"></a><figcaption>Mumbai Monsoon (big 85% vs small 39%)</figcaption></figure>
+      <figure><a href="img/calibrated_kapi_night.jpg"><img src="img/calibrated_kapi_night.jpg" alt="Guwahati Rainy Night"></a><figcaption>Guwahati Rainy Night (97.9%)</figcaption></figure>
+      <figure><a href="img/calibrated_road_guwahati.jpg"><img src="img/calibrated_road_guwahati.jpg" alt="Guwahati Day Highway"></a><figcaption>Guwahati Day (lead=1.00, GO SLOW)</figcaption></figure>
+      <figure><a href="img/india_nh44_night.jpg"><img src="img/india_nh44_night.jpg" alt="NH-44 Night"></a><figcaption>NH-44 Unlit Night (edgeStd=0.99 m)</figcaption></figure>
+      <figure><a href="img/calibrated_blr_city.jpg"><img src="img/calibrated_blr_city.jpg" alt="Bengaluru Urban"></a><figcaption>Bengaluru Urban (pillar + auto)</figcaption></figure>
+    </div>
+
+    <h3>Unmarked hills and mountain passes</h3>
+    <div class="grid-3">
+      <figure><a href="img/terrain_ne_meghalaya.jpg"><img src="img/terrain_ne_meghalaya.jpg" alt="Meghalaya Hill Road"></a><figcaption>Meghalaya Hill (edgeStd=0.46 m)</figcaption></figure>
+      <figure><a href="img/terrain_kerala_munnar.jpg"><img src="img/terrain_kerala_munnar.jpg" alt="Kerala Munnar Ghat"></a><figcaption>Kerala Munnar Ghat (74.6% in w1)</figcaption></figure>
+      <figure><a href="img/india_kalimpong_hill.jpg"><img src="img/india_kalimpong_hill.jpg" alt="Kalimpong Hill Road"></a><figcaption>Kalimpong Wet Hill (edge line)</figcaption></figure>
+      <figure><a href="img/terrain_kashmir_gulmarg.jpg"><img src="img/terrain_kashmir_gulmarg.jpg" alt="Kashmir Gulmarg Rain"></a><figcaption>Kashmir Gulmarg Rain (guardrail)</figcaption></figure>
+      <figure><a href="img/terrain_himalaya_zojila.jpg"><img src="img/terrain_himalaya_zojila.jpg" alt="Zoji La Pass"></a><figcaption>Zoji La Pass (sheer cliff + convoy)</figcaption></figure>
+      <figure><a href="img/extreme_killar_cliff.jpg"><img src="img/extreme_killar_cliff.jpg" alt="Killar-Chamba Cliff"></a><figcaption>Killar-Chamba Cliff (rock wall + drop)</figcaption></figure>
+    </div>
+
+    <h3>Failure cases and bad mounts</h3>
+    <div class="grid-3">
+      <figure><a href="img/extreme_spiti_crossing.jpg"><img src="img/extreme_spiti_crossing.jpg" alt="Spiti Water Crossing"></a><figcaption>Spiti Water Crossing (rocks/water)</figcaption></figure>
+      <figure><a href="img/failure_arunachal_cabin_fog.jpg"><img src="img/failure_arunachal_cabin_fog.jpg" alt="Arunachal Cabin Fog"></a><figcaption>Arunachal Fog (boxes own dashcam)</figcaption></figure>
+      <figure><a href="img/inspect_guwahati_321s.jpg"><img src="img/inspect_guwahati_321s.jpg" alt="Guwahati 321s Thar Occlusion"></a><figcaption>Guwahati 321s (Thar hides paint)</figcaption></figure>
+    </div>
+
+    <h2>8. Running the 792 MB model on an RTX 4050</h2>
+    <p>
+      comma.ai ships <code>big_driving_tinygrad.pkl</code> in openpilot releases as precompiled AMD RDNA3.5 machine code with no graph left to retarget cleanly. Instead of trying to decompile hardware kernels, <code>src/download_model.py</code> pulls the exact same checkpoint (<code>8d736683-fed4-4e48-96fd-eae5d9d5bc56/12864</code>) as an FP16 ONNX model from Hugging Face (792,430,559 bytes, SHA256 verified).
+    </p>
+    <p>
+      Each frame goes through a dual virtual-camera homography (narrow <code>fl=910</code> for long-range lanes/leads, wide <code>fl=455</code> for curbs and cut-ins), packed into YUV420 channel shape <code>[6, 128, 256]</code>, alongside the rolling feature memory tensor <code>state_feat_q</code> (<code>128 &times; 1 &times; 16384</code> = <strong>8.4 MB</strong>). Calling ONNX Runtime's <code>sess.run()</code> naively copied that 8.4 MB buffer GPU &rarr; CPU &rarr; GPU every single frame (<code>17.7 ms</code>). Double-buffering two VRAM allocations inside <code>GpuRunner</code> using ORT <code>IOBinding</code> keeps state pinned inside GPU memory across parity swaps, bringing latency down to <strong>13.8 ms (~72 FPS)</strong> in <code>1.37 / 6.14 GB</code> VRAM.
+    </p>
+    <p>
+      I also tested patching the single CPU-fallback <code>ReduceMax</code> op so ORT CUDA Graph could capture the full graph (<code>11.6 ms</code>), then dropped it because ONNX Runtime 1.20.2 produced numerical output drift and hung during capture on this Windows driver.
+    </p>
+    <p>
+      Main limitations remaining: unknown YouTube dashcams assume <code>hfov_deg = 60&deg;</code>, and Focus of Expansion calibration runs once per 25-second window instead of continuously tracking pitch changes across speed bumps and hills.
+    </p>
+
+    <h2>9. Reproduce</h2>
+    <p>
+      Source code, 17 CPU-only unit tests, pinned requirements, and video timestamps (<code>data/manifest.csv</code>) live in the <a href="https://github.com/dhrubasumatary/of-course-i-still-see-a-road">GitHub repository</a>.
+    </p>
+    <pre><code>.venv\Scripts\python.exe src\download_model.py
+.venv\Scripts\python.exe -m unittest discover -s tests -v
+.venv\Scripts\python.exe src\eval_batch.py --models small big --windows 2 --max-frames 250 --repro-check --save-shots --out-csv results\eval_track_a.csv --out-md results\REPORT_AUTO.md
+.venv\Scripts\python.exe src\summarize.py</code></pre>
+
+    <footer>
+      <p>
+        3 clips are local Guwahati footage; 15 are 25 s excerpts used for research commentary and benchmarking. Source videos belong to their creators (open an issue on GitHub to request removal). Models belong to comma.ai. Code and write-up released under MIT.
+      </p>
+      <p>
+        Controls: <a href="https://www.youtube.com/watch?v=N4ibi3yPtXQ&t=120">Dream Drive California ASMR (LA)</a> &middot; <a href="https://www.youtube.com/watch?v=wNNHNUNAGTw&t=60">Nebula Scorpious (A46 Germany)</a> &middot; <a href="https://www.youtube.com/watch?v=B5H-iQdId2o&t=300">A Driver's Diary (UK M1)</a><br>
+        India highways &amp; cities: <a href="https://www.youtube.com/watch?v=9GxXnKfJJ9g&t=600">Eyes on Bharat (NH-44)</a> &middot; <a href="https://www.youtube.com/watch?v=N7bdH7AMWBc&t=480">Driving Views (Mumbai)</a> &middot; <a href="https://www.youtube.com/watch?v=kh4XlXJ4o1I&t=180">dashcam drive (Bengaluru)</a> &middot; <a href="https://www.youtube.com/watch?v=wxJCG0SkgPw&t=240">Guess The Route (Gurugram)</a><br>
+        India hills &amp; extreme: <a href="https://www.youtube.com/watch?v=imIVWFH6hG8&t=300">POV India Drives (Meghalaya)</a> &middot; <a href="https://www.youtube.com/watch?v=iZvRD2HkehE&t=240">Freestyle Arts (Munnar)</a> &middot; <a href="https://www.youtube.com/watch?v=Fnf5IuBFduY&t=480">Tripconda (Gulmarg)</a> &middot; <a href="https://www.youtube.com/watch?v=aQ2xQ1Ytwy4&t=720">Dipanjan Kanji (Kalimpong)</a> &middot; <a href="https://www.youtube.com/watch?v=sy0xv9eLkUM&t=360">Moto Tech Wanderer (Sela Pass)</a> &middot; <a href="https://www.youtube.com/watch?v=40p4mGSGAYQ&t=480">Indian on Road (Zoji La)</a> &middot; <a href="https://www.youtube.com/watch?v=TN_GZtk4beY&t=150">Tanmay Puri (Spiti)</a> &middot; <a href="https://www.youtube.com/watch?v=5vV6DDFAb6w&t=120">HVK (Killar-Chamba)</a>
+      </p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var btns = document.querySelectorAll('.filter-btn');
+      var rows = document.querySelectorAll('#raw-table tbody tr');
+      btns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          btns.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          var f = btn.getAttribute('data-filter');
+          rows.forEach(function (tr) {
+            tr.style.display = (f === 'all' || tr.getAttribute('data-model') === f) ? '' : 'none';
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
