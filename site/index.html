@@ -102,12 +102,9 @@
     }
     pre code { background: none; padding: 0; }
     .scope-note {
-      border-left: 3px solid #333333;
-      padding: 8px 14px;
-      background: #f7f7f7;
-      margin: 16px 0 20px;
+      margin: 14px 0 18px;
       font-size: 14.5px;
-      color: #222222;
+      color: #444444;
     }
     figure {
       margin: 18px 0 24px;
@@ -197,19 +194,6 @@
     }
     .tag-big { background: #e8f0fe; color: #174ea6; }
     .tag-small { background: #f1f3f4; color: #3c4043; }
-    .audit-box {
-      border: 1px solid #cccccc;
-      border-left: 4px solid #111111;
-      background: #fafafa;
-      padding: 18px 20px;
-      margin: 24px 0 28px;
-      border-radius: 3px;
-    }
-    .audit-box h2 {
-      margin-top: 0;
-      padding-top: 0;
-      border-top: none;
-    }
     .cta-btn {
       display: inline-block;
       margin-top: 8px;
@@ -567,7 +551,7 @@
       Main limitations remaining in batch evaluation: unknown YouTube dashcams assume <code>hfov_deg = 60&deg;</code> without wide-angle lens undistortion, and batch tables compute one static Focus of Expansion per 25-second window. For live tilted or bumpy fleet clips, <code>OnlineCalibrator</code> (<code>--online-cal</code>) tracks <code>pitch</code> and <code>yaw</code> continuously frame-by-frame via clamped optical-flow EMA.
     </p>
 
-    <section class="audit-box" id="audit">
+    <section id="audit">
       <h2>For Indian telematics &amp; dashcam teams</h2>
       <p>
         Crooked windshield mounts and dense two-wheeler/auto-rickshaw traffic cause constant false FCW/LDW triggers across fleet dashcams. This pipeline pairs continuous rolling calibration (<code>OnlineCalibrator</code> in <code>src/calibrate.py</code>) with an Apache-2.0 <code>RT-DETR</code> India VRU failure auditor (<code>src/audit_vru.py</code>, zero AGPL-3.0 or CC-BY-NC dependencies, built-in face &amp; plate blurring for DPDP safety).
