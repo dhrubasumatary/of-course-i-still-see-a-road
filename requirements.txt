@@ -1,9 +1,13 @@
-# Pinned to what works on this laptop: RTX 4050, driver 546.18 (CUDA 12.3).
-# Newer pip CUDA wheels (12.9) refuse to load on this driver; ORT 1.32 wants CUDA 13.
+# Windows CUDA 12.3 environment (RTX 4050, driver 546.18).
+# For Linux / macOS / CPU-only execution and CI, use requirements-cpu.txt.
 numpy==2.5.5
 opencv-python==5.1.0.95
+onnx==1.24.0
 onnxruntime-gpu==1.20.2
 nvidia-cublas-cu12==12.3.4.1
 nvidia-cuda-runtime-cu12==12.3.52
 nvidia-cudnn-cu12==9.0.0.312
 nvidia-cufft-cu12==11.0.8.15
+# Optional for EXIF rotation & HEIC phone photos:
+pillow==13.0.0
+pillow-heif==1.9.0

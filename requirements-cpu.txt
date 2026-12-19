@@ -1,0 +1,7 @@
+# Cross-platform CPU / CI dependencies (no NVIDIA CUDA wheels required).
+numpy>=2.0.0
+opencv-python-headless>=4.10.0
+onnx>=1.16.0
+onnxruntime>=1.20.0
+# Optional for EXIF rotation & HEIC phone photos:
+pillow>=10.0.0

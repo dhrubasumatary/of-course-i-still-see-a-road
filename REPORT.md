@@ -10,73 +10,73 @@ For readers new to openpilot: the neural network takes raw camera frames and pre
 - **Lead car**: 3D distance box to the vehicle ahead.
 - **Engagement score (`engaged`)**: the model's `0..1` estimate of how reasonable it is to keep autopilot on.
 
-Most clips are 25-second slices from public YouTube dashcams, plus 3 local clips from Guwahati. All 70 rows of raw output are in [`results/eval_track_a.csv`](results/eval_track_a.csv).
+To match openpilot's real-time control clock (`MODEL_RUN_FREQ = 20 Hz`, `50 ms` per step), every clip is paced by video timestamp to `20 Hz` (`12.0 s` evaluated per window after `0.5 s` state warmup). Most clips are 25-second slices from public YouTube dashcams, plus 3 local clips from Guwahati. All 70 rows of raw output are in [`results/eval_track_a.csv`](results/eval_track_a.csv).
 
-## Fixing camera pitch first
+## Fixing camera pitch and 20 Hz pacing first
 
 My very first baseline run made no sense. A clear Los Angeles freeway control scored 2.4% on `bothLanes` and put a lead-car box on top of an overpass bridge.
 
-That dashcam was mounted tilted upward so 70% of the frame was blue sky. Openpilot expects the horizon near row 47.6 out of 256, and my naive pitch sweep guessed wrong. To fix that without depending on painted lane lines (which half of India doesn't have), I wrote [`src/calibrate.py`](src/calibrate.py): track corner points across frames with optical flow, intersect their motion rays with RANSAC to find the **Focus of Expansion** (the vanishing point where everything flows outward as the car drives forward), and point the virtual camera straight at it.
+That dashcam was mounted tilted upward so 70% of the frame was blue sky. Openpilot expects the horizon near row 47.6 out of 256, and my naive pitch sweep guessed wrong. To fix that without depending on painted lane lines (which half of India doesn't have), I wrote [`src/calibrate.py`](src/calibrate.py): track corner points across frames with optical flow (`100 ms` steps across 3 temporal chunks), keep only rays radiating **outward** from the candidate vanishing point (`(p0 - foe) . flow > 0`, rejecting oncoming vehicles), intersect them with RANSAC to find the **Focus of Expansion** (`FOE`), and point the virtual camera straight at it.
 
-Once calibrated for pitch and yaw, that exact same LA freeway clip jumped from 2.4% to 100.0% `bothLanes` (`edgeStd` dropped from 12.04 m to 1.29 m). A sanity check (`check_foe_sanity`) rejects obviously broken vanishing points on slow walking clips (`inliers < 120`, `pitch` outside `[-20, +5]`, or `|yaw| > 25`) and falls back to level `-4 deg`.
+Once calibrated for pitch and yaw, that exact same LA freeway clip jumped from 2.4% to 92.1% (`w0`) and 100.0% (`w1`) `bothLanes` (`edgeStd = 0.95 m`). Switching from raw `30 FPS` frames to `20 Hz` timestamp pacing also fixed time-based velocities: on `kashmir_gulmarg_rain` (oncoming SUV and truck on a wet mountain road), `ttc < 3s` triggered honestly on 25 frames (`small`) and 40 frames (`big`), where raw-FPS pacing had previously missed every real oncoming vehicle. A sanity check (`check_foe_sanity`) rejects wild vanishing points (`inliers < 120`, `pitch` outside `[-20, +5]`, or `|yaw| > 25`) and falls back to level `-4 deg`.
 
 ## What works on Indian roads
 
-The obvious excuse for Indian roads breaking a US model is driving on the left (`RHD`). So I tested a clean UK motorway clip (`RHD`, painted M1). It scored 100.0% `bothLanes` on both test windows, zero dropped seconds, `0.57 to 0.66 m` road-edge uncertainty, and `engaged = 0.81 to 0.83`. Left-hand traffic is not the issue.
+The obvious excuse for Indian roads breaking a US model is driving on the left (`RHD`). So I tested a clean UK motorway clip (`RHD`, painted M1). It scored 100.0% `bothLanes` on both test windows, zero dropped seconds, `0.50 to 0.79 m` road-edge uncertainty, and `engaged = 0.54 to 0.81`. Left-hand traffic is not the issue.
 
-Painted Indian multi-lane roads worked well too, even in ugly weather. A Gurugram highway window hit 100.0% `bothLanes` (`edgeStd = 0.68 m`, `lead = 0.85`). In heavy Mumbai monsoon rain, the 792 MB big model hit 85.0% `bothLanes` while tracking a car tucked between a tarp truck, an auto-rickshaw, and an SUV (the 70 MB small model only hit 39.2% on that same clip). On rainy night asphalt in Guwahati, the big model hit 97.9%.
+Painted Indian multi-lane roads worked well too, even in ugly weather. A Gurugram highway window hit 100.0% `bothLanes` (`edgeStd = 0.69 m`, `lead = 0.87`). In heavy Mumbai monsoon rain (`w1@12s`), the 792 MB big model hit 75.4% `bothLanes` while tracking a car tucked between a tarp truck, an auto-rickshaw, and an SUV (the 70 MB small model only hit 37.1% on that same window). On rainy night asphalt in Guwahati, the big model hit 98.3%.
 
 Once you leave painted highways, lane confidence collapses to 0%, which makes sense because there are no lanes. What surprised me was the road-edge output:
-- On unmarked hill asphalt in Meghalaya, `bothLanes` was 0.0 to 3.3%, yet `edgeStd` was `0.46 to 0.73 m`, tighter than every other Indian clip.
-- On the Killar-Chamba dirt cliff track (zero asphalt, zero paint, sheer drop on one side), the orange road-edge lines still hugged the rock wall on one side and the drop-off on the other while `engaged` stayed down at `0.04 to 0.05`.
+- On unmarked hill asphalt in Meghalaya, `bothLanes` was 0.4 to 2.9%, yet `edgeStd` was `0.41 to 0.66 m` across clear frames, tighter than every other Indian clip.
+- On the Killar-Chamba dirt cliff track (zero asphalt, zero paint, sheer drop on one side), the orange road-edge lines still hugged the rock wall on one side and the drop-off on the other while `engaged` stayed down at `0.05 to 0.12` (big) vs `0.14 to 0.19` (small).
 
-Across every Indian tier, the 792 MB big model also reported roughly half the median `engaged` score of the 70 MB small model (`0.34 -> 0.21` highway, `0.37 -> 0.17` urban, `0.17 -> 0.08` extreme). When the road gets messy, the bigger model is much less eager to claim autopilot should stay on.
+Across every Indian tier, the 792 MB big model also reported lower median `engaged` scores than the 70 MB small model (`0.27 -> 0.21` highway, `0.38 -> 0.23` urban, `0.19 -> 0.09` extreme). When the road gets messy, the bigger model is much less eager to claim autopilot should stay on.
 
 ## Bad clips caught in the JPEGs
 
 Four bad data points would have gone straight into the summary table if I hadn't opened the output images:
-- `road_guwahati w1@321s` dropped from 96.7% to 0.0% `bothLanes`. Not a lane detector bug: a black Mahindra Thar sat 6 meters ahead blocking the paint, and the model boxed it at `p=0.89`.
-- `kapi_night w1@33s` dropped to 0.0% because the handheld phone rotated 90 degrees sideways near the end of the clip.
+- `road_guwahati w1@321s` dropped from 68.8% (`w0`) to 0.0% `bothLanes`. Not a lane detector bug: a black Mahindra Thar sat 6 meters ahead blocking the paint, and the model boxed it.
+- `kapi_night w1@32s` dropped from 98.3% (`w0`) to 0.0% because the handheld phone rotated 90 degrees sideways near the end of the clip.
 - `arunachal_sela@03:00` (dropped and replaced) turned out to be the vlogger parked at Jung Waterfalls with zero road in the frame.
-- `arunachal_sela_road@06:00` was thick night fog filmed from inside the car over the dashboard. The model boxed the driver's own tiny dashcam screen on the windshield as `LEAD 7m 1km/h`.
+- `arunachal_sela_road@06:00` was thick night fog filmed from inside the car over the dashboard. The model boxed the driver's own tiny dashcam screen on the windshield as `LEAD 6m 1km/h`.
 
-Running `us_la_freeway` (small) and `road_guwahati` (big) back-to-back over 70 frames gave `max_diff = 0.000000` on both models. The GPU math is deterministic; all the spread comes from the roads and camera mounts.
+Running `us_la_freeway` back-to-back over 70 frames at `20 Hz` gave `max_diff = 0.000000` on both `small` and `big` models. The GPU math is deterministic; all the spread comes from the roads and camera mounts.
 
 ## Results table
 
-Three confirmed broken-camera windows (`kapi_night w1`, `arunachal_sela_road w0/w1`) are left out below, leaving 64 clean windows. Full 70-row table: [`results/REPORT_AUTO.md`](results/REPORT_AUTO.md).
+Three confirmed broken-camera windows (`kapi_night w1`, `arunachal_sela_road w0/w1`) are excluded below, leaving 64 clean windows. Full 70-row table: [`results/REPORT_AUTO.md`](results/REPORT_AUTO.md).
 
 | Tier | Model | Windows | `bothLanes` med / mean | `edgeStd` med | `engaged` med | Latency med |
 |---|---|---:|---:|---:|---:|---:|
-| `control` (US LA, DE A46, UK M1 RHD) | small | 6 | 100.0% / 93.2% | 1.10 m | 0.38 | 6.5 ms |
-| `control` (US LA, DE A46, UK M1 RHD) | big | 6 | 100.0% / 91.8% | 1.13 m | 0.24 | 13.8 ms |
-| `india_hwy` (Guwahati day/night, NH-44 night) | small | 5 | 3.3% / 37.3% | 1.06 m | 0.34 | 6.5 ms |
-| `india_hwy` (Guwahati day/night, NH-44 night) | big | 5 | 0.0% / 38.9% | 1.04 m | 0.21 | 13.8 ms |
-| `india_urban` (Gurugram, Mumbai rain, BLR, GHY street) | small | 7 | 49.2% / 43.6% | 1.69 m | 0.37 | 6.5 ms |
-| `india_urban` (Gurugram, Mumbai rain, BLR, GHY street) | big | 7 | 54.2% / 49.9% | 1.62 m | 0.17 | 13.8 ms |
-| `india_extreme` (Meghalaya, Munnar, Kashmir, Kalimpong, Zoji La, Spiti, Killar) | small | 14 | 0.0% / 9.6% | 2.40 m | 0.17 | 17.3 ms |
-| `india_extreme` (Meghalaya, Munnar, Kashmir, Kalimpong, Zoji La, Spiti, Killar) | big | 14 | 0.0% / 9.7% | 2.75 m | 0.08 | 13.9 ms |
+| `control` (US LA, DE A46, UK M1 RHD) | small | 6 | 91.9% / 80.1% | 1.07 m | 0.47 | 6.6 ms |
+| `control` (US LA, DE A46, UK M1 RHD) | big | 6 | 96.0% / 90.9% | 1.13 m | 0.28 | 36.4 ms* |
+| `india_hwy` (Guwahati day/night, NH-44 night) | small | 5 | 0.8% / 28.0% | 1.08 m | 0.27 | 6.6 ms |
+| `india_hwy` (Guwahati day/night, NH-44 night) | big | 5 | 3.8% / 34.2% | 0.98 m | 0.21 | 35.1 ms* |
+| `india_urban` (Gurugram, Mumbai rain, BLR, GHY street) | small | 7 | 46.7% / 42.3% | 1.56 m | 0.38 | 6.6 ms |
+| `india_urban` (Gurugram, Mumbai rain, BLR, GHY street) | big | 7 | 47.5% / 48.4% | 1.57 m | 0.23 | 38.4 ms* |
+| `india_extreme` (Meghalaya, Munnar, Kashmir, Kalimpong, Zoji La, Spiti, Killar) | small | 14 | 0.0% / 7.8% | 2.58 m | 0.19 | 6.5 ms |
+| `india_extreme` (Meghalaya, Munnar, Kashmir, Kalimpong, Zoji La, Spiti, Killar) | big | 14 | 0.4% / 7.3% | 2.04 m | 0.09 | 39.5 ms* |
 
-*(The `india_extreme` small median went up to 17.3 ms because of background Windows clock throttling during one stretch; steady small latency is 6.4 to 6.8 ms.)*
+*(\*AC-boosted standalone latency for `big` is `13.8 ms` (~72 FPS); during this continuous 10-minute rerun the laptop GPU power-throttled into `35 to 41 ms` (~25 FPS), dipping back to `13.7 to 14.2 ms` on individual windows.)*
 
 ## Screenshots
 
 ### Controls (US, Germany, UK)
-| LA Freeway (100% after FOE fix) | UK M1 Motorway (RHD, 100%, eng=0.82) | German A46 Autobahn (curve) |
+| LA Freeway (100% in w1 after FOE) | UK M1 Motorway (RHD, 100%) | German A46 Autobahn (curve) |
 |---|---|---|
 | ![](results/comparisons/calibrated_us_la_freeway.jpg) | ![](results/comparisons/ctrl_uk_m1_rhd.jpg) | ![](results/comparisons/ctrl_de_a46_autobahn.jpg) |
 
 ### Indian highways and monsoon cities
-| Gurugram Hwy (100% in w1) | Mumbai Monsoon (big 85% vs small 39%) | Guwahati Rainy Night (97.9%) |
+| Gurugram Hwy (100% in w1) | Mumbai Monsoon (big 75% vs small 37%) | Guwahati Rainy Night (98.3%) |
 |---|---|---|
 | ![](results/comparisons/india_gurugram_hwy.jpg) | ![](results/comparisons/india_mumbai_monsoon.jpg) | ![](results/comparisons/calibrated_kapi_night.jpg) |
 
-| Guwahati Day Hwy (lead=1.00, GO SLOW paint) | NH-44 Unlit Night (edgeStd=0.99 m) | Bengaluru Urban (pillar + auto) |
+| Guwahati Day Hwy (lead=1.00, GO SLOW paint) | NH-44 Unlit Night (edgeStd=0.98 m) | Bengaluru Urban (pillar + auto) |
 |---|---|---|
 | ![](results/comparisons/calibrated_road_guwahati.jpg) | ![](results/comparisons/india_nh44_night.jpg) | ![](results/comparisons/calibrated_blr_city.jpg) |
 
 ### Unmarked hills and mountain passes
-| Meghalaya Hill (edgeStd=0.46 m, no paint) | Kerala Munnar Ghat (74.6% in w1) | Kalimpong Wet Hill (edge line) |
+| Meghalaya Hill (edgeStd=0.47 m, no paint) | Kerala Munnar Ghat (45.8% in w0) | Kalimpong Wet Hill (edge line) |
 |---|---|---|
 | ![](results/comparisons/terrain_ne_meghalaya.jpg) | ![](results/comparisons/terrain_kerala_munnar.jpg) | ![](results/comparisons/india_kalimpong_hill.jpg) |
 
@@ -105,7 +105,7 @@ Main limit left: horizontal field of view (`hfov_deg`) is assumed to be `60 deg`
 .venv\Scripts\python.exe src\download_model.py
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 .venv\Scripts\python.exe src\eval_batch.py --models small big --windows 2 --max-frames 250 --repro-check --save-shots --out-csv results\eval_track_a.csv --out-md results\REPORT_AUTO.md
-.venv\Scripts\python.exe src\summarize.py
+.venv\Scripts\python.exe src\summarize.py --csv results\eval_track_a.csv --manifest data\manifest.csv --out-md results\REPORT_AUTO.md
 ```
 
 ---

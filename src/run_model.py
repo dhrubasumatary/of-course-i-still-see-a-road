@@ -40,20 +40,25 @@ try:
 except Exception:
     pass
 
-import onnx
+try:
+    import onnx
+except ImportError:
+    onnx = None
 import onnxruntime as ort
 
-# Optional Pillow/HEIF support for EXIF-rotated phone photos & .heic files
-try:
-    from PIL import Image, ImageOps
-    try:
-        import pillow_heif
-        pillow_heif.register_heif_opener()
-    except Exception:
-        pass
-    HAS_PIL = True
-except Exception:
-    HAS_PIL = False
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from video_io import (  # noqa: E402
+    DEFAULT_HFOV_DEG,
+    IMG_EXTS,
+    MODEL_HZ,
+    iter_video_frames,
+    load_image_bgr,
+    prepare_frame,
+    safe_cap_fps,
+)
 
 # --- model constants, copied from openpilot/selfdrive/modeld/constants.py ----
 IDX_N = 33
@@ -65,9 +70,12 @@ MODEL_W, MODEL_H = 512, 256
 MED_FL, MED_CX, MED_CY = 910.0, 256.0, 47.6
 
 DESIRE_LEN = 8
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SMALL_MODEL_PATH = os.path.join(
-    ROOT_DIR, "openpilot-repo", "openpilot", "selfdrive", "modeld", "models", "driving_supercombo.onnx")
+ROOT_DIR = os.path.dirname(_HERE)
+SMALL_MODEL_CANDIDATES = (
+    os.path.join(ROOT_DIR, "models", "driving_supercombo.onnx"),
+    os.path.join(ROOT_DIR, "openpilot-repo", "openpilot", "selfdrive", "modeld", "models", "driving_supercombo.onnx"),
+)
+SMALL_MODEL_PATH = next((p for p in SMALL_MODEL_CANDIDATES if os.path.isfile(p)), SMALL_MODEL_CANDIDATES[0])
 BIG_MODEL_PATH = os.path.join(ROOT_DIR, "models", "big_driving_supercombo.onnx")
 MODEL_PATH_DEFAULT = SMALL_MODEL_PATH
 
@@ -93,6 +101,8 @@ def load_model_metadata(model_path):
     """Read `output_slices` and `model_checkpoint` from ONNX metadata."""
     slices = dict(DEFAULT_SLICES)
     checkpoint = ""
+    if onnx is None:
+        return slices, checkpoint
     try:
         m = onnx.load(model_path, load_external_data=False)
         props = {p.key: p.value for p in m.metadata_props}
@@ -464,57 +474,10 @@ def draw_overlay(frame, outs, m_model2src, warped_view, hud_lines):
 
 
 # --- main -----------------------------------------------------------------------
-# --- framing / orientation helpers --------------------------------------------
-IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".heic", ".webp")
-
-
-def load_image_bgr(path):
-    """Read still image (including HEIC) and apply EXIF orientation."""
-    if HAS_PIL:
-        try:
-            with Image.open(path) as im:
-                im = ImageOps.exif_transpose(im).convert("RGB")
-                return cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
-        except Exception:
-            pass
-    return cv2.imread(path)
-
-
-def prepare_frame(frame, rotate_deg=0, portrait_mode="crop", crop_y=0.68):
-    """Normalize rotation and portrait aspect ratio for the horizontal driving model.
-
-    Returns (prepared_frame, crop_box) where crop_box is (x0, y0, w, h) if cropped.
-    """
-    if rotate_deg == 90:
-        frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
-    elif rotate_deg == 180:
-        frame = cv2.rotate(frame, cv2.ROTATE_180)
-    elif rotate_deg == 270:
-        frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
-
-    h, w = frame.shape[:2]
-    if h > w and portrait_mode == "crop":
-        # Openpilot expects a landscape straight-ahead dashcam view (16:9).
-        # Portrait phone photos usually have tons of sky/trees at the top, so
-        # center the 16:9 crop band around crop_y (default 68% down the frame).
-        cw = w
-        ch = max(2, int(round(w * 9.0 / 16.0)))
-        ch = min(ch, h)
-        yc = int(round(h * crop_y))
-        y0 = int(np.clip(yc - ch // 2, 0, h - ch))
-        return frame[y0:y0 + ch, 0:cw].copy(), (0, y0, cw, ch)
-    if h > w and portrait_mode == "pad":
-        tw = max(w, int(round(h * 16.0 / 9.0)))
-        canvas = np.zeros((h, tw, 3), dtype=frame.dtype)
-        x0 = (tw - w) // 2
-        canvas[:, x0:x0 + w] = frame
-        return canvas, None
-    return frame, None
-
-
 def open_source(src):
+    backends = (cv2.CAP_DSHOW, cv2.CAP_MSMF) if os.name == "nt" else (cv2.CAP_ANY,)
     if src == "webcam":
-        for backend in (cv2.CAP_DSHOW, cv2.CAP_MSMF):
+        for backend in backends:
             cap = cv2.VideoCapture(0, backend)
             if cap.isOpened():
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
@@ -523,9 +486,9 @@ def open_source(src):
                 if ret and frame is not None:
                     return cap, "webcam"
             cap.release()
-        raise RuntimeError("no webcam found on index 0 (tried DSHOW + MSMF)")
+        raise RuntimeError("no webcam found on index 0")
     if src.isdigit():
-        cap = cv2.VideoCapture(int(src), cv2.CAP_DSHOW)
+        cap = cv2.VideoCapture(int(src), backends[0])
         if not cap.isOpened():
             raise RuntimeError(f"could not open camera {src}")
         return cap, f"camera {src}"
@@ -590,7 +553,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--source", default="webcam", help="'webcam', a camera index, a video file, or an image file")
     ap.add_argument("--model", default=MODEL_PATH_DEFAULT, help="'small', 'big', or path to an ONNX file")
-    ap.add_argument("--hfov-deg", type=float, default=60.0, help="assumed horizontal FOV of the source camera")
+    ap.add_argument("--hfov-deg", type=float, default=DEFAULT_HFOV_DEG, help="assumed horizontal FOV of the source camera")
+    ap.add_argument("--target-hz", type=float, default=MODEL_HZ, help="model input cadence in Hz (default: 20.0; 0 = raw frames)")
     ap.add_argument("--pitch-deg", type=float, default=-4.0, help="camera pitch, degrees (negative aims horizon DOWN at road)")
     ap.add_argument("--yaw-deg", type=float, default=0.0, help="camera yaw, degrees (positive aims RIGHT)")
     ap.add_argument("--auto-foe", action="store_true",
@@ -647,7 +611,8 @@ def main():
             print(f"could not read image {args.source}", file=sys.stderr)
             return 2
     cap = None if (is_image or isinstance(src_obj, str)) else src_obj
-    if cap is not None and args.start_sec > 0:
+    is_live = args.source == "webcam" or args.source.isdigit()
+    if cap is not None and not is_live and args.start_sec > 0:
         cap.set(cv2.CAP_PROP_POS_MSEC, args.start_sec * 1000.0)
 
     # double-buffered zero-copy GPU state queues on CUDA (falls back to CPU)
@@ -657,25 +622,33 @@ def main():
     conv_tag = "RHD" if args.rhd else "LHD"
     action_t = np.array([[args.lat_t, args.long_t]], dtype=np.float32)
 
-    # camera pitch/yaw calibration (optical-flow FOE works on unmarked roads & tilted dashcams!)
+    # camera pitch/yaw calibration (optical-flow FOE works on unmarked roads & tilted dashcams)
     pitch_deg = args.pitch_deg
     yaw_deg = args.yaw_deg
-    pending_frame = None
+    pending_raw = None
+    foe_ok = False
     if args.auto_foe and not is_image and os.path.isfile(args.source):
-        from calibrate import estimate_foe, foe_to_pitch_yaw
-        fx, fy, fw, fh, inl = estimate_foe(args.source, start_sec=args.start_sec)
-        if inl >= 100:
-            pitch_deg, yaw_deg = foe_to_pitch_yaw(fx, fy, fw, fh, args.hfov_deg)
+        from calibrate import check_foe_sanity, estimate_foe, foe_to_pitch_yaw
+        fx, fy, fw, fh, inl = estimate_foe(
+            args.source, start_sec=args.start_sec,
+            rotate_deg=args.rotate, portrait_mode=args.portrait_mode, crop_y=args.crop_y,
+        )
+        p_est, y_est = foe_to_pitch_yaw(fx, fy, fw, fh, args.hfov_deg)
+        status, reason = check_foe_sanity(p_est, y_est, inl)
+        if status == "OK":
+            pitch_deg, yaw_deg = p_est, y_est
+            foe_ok = True
             print(f"auto-foe: FOE=({fx:.0f},{fy:.0f}) [{fy/fh*100:.0f}% down] inliers={inl} "
                   f"=> pitch={pitch_deg:+.1f} deg, yaw={yaw_deg:+.1f} deg (@hfov={args.hfov_deg:.0f})")
         else:
-            print(f"auto-foe: weak signal (inliers={inl}); keeping pitch={pitch_deg:+.1f} yaw={yaw_deg:+.1f}")
-    elif args.auto_pitch:
+            print(f"auto-foe: rejected ({reason}); keeping pitch={pitch_deg:+.1f} yaw={yaw_deg:+.1f}")
+
+    if not foe_ok and args.auto_pitch:
         calib_raw = static_frame
         if calib_raw is None and cap is not None:
             ret, calib_raw = cap.read()
-            if ret:
-                pending_frame = calib_raw
+            if ret and calib_raw is not None:
+                pending_raw = calib_raw
             else:
                 calib_raw = None
         if calib_raw is not None:
@@ -686,6 +659,43 @@ def main():
             print(f"auto-pitch: using pitch {pitch_deg:+.0f} deg (default was {args.pitch_deg:+.0f})")
     runner.reset()
 
+    def iter_frames():
+        nonlocal pending_raw
+        if is_image:
+            while True:
+                prep, _ = prepare_frame(static_frame, args.rotate, args.portrait_mode, args.crop_y)
+                yield prep
+                if not args.loop:
+                    break
+            return
+        if is_live:
+            min_dt = (1.0 / args.target_hz) if (args.target_hz and args.target_hz > 0) else 0.0
+            last_t = 0.0
+            while True:
+                if pending_raw is not None:
+                    raw_f, pending_raw = pending_raw, None
+                else:
+                    ret, raw_f = cap.read()
+                    if not ret or raw_f is None:
+                        break
+                now_l = time.perf_counter()
+                if min_dt > 0 and last_t > 0 and (now_l - last_t) < min_dt:
+                    time.sleep(min_dt - (now_l - last_t))
+                last_t = time.perf_counter()
+                prep, _ = prepare_frame(raw_f, args.rotate, args.portrait_mode, args.crop_y)
+                yield prep
+            return
+        while True:
+            for prep, _, _ in iter_video_frames(
+                cap, target_hz=args.target_hz, rotate_deg=args.rotate,
+                portrait_mode=args.portrait_mode, crop_y=args.crop_y, first_raw=pending_raw,
+            ):
+                pending_raw = None
+                yield prep
+            if not args.loop:
+                break
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, args.start_sec) * 1000.0)
+
     writer = None
     last_annotated = None
     if args.save_dir:
@@ -693,21 +703,9 @@ def main():
     n = 0
     times_ms = []
     t_last_print = 0.0
-    print(f"source: {src_name}  [{conv_tag}, hfov={args.hfov_deg:.0f}, pitch={pitch_deg:+.1f}deg, yaw={yaw_deg:+.1f}deg, portrait={args.portrait_mode}]  (ESC/q to quit)")
-    while True:
-        if pending_frame is not None:
-            raw_frame, pending_frame = pending_frame, None
-        elif is_image:
-            raw_frame = static_frame
-        else:
-            ret, raw_frame = cap.read()
-            if not ret or raw_frame is None:
-                if args.loop and cap is not None:
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    continue
-                break
-
-        frame, _ = prepare_frame(raw_frame, args.rotate, args.portrait_mode, args.crop_y)
+    pace_tag = f"{args.target_hz:.0f}Hz" if (args.target_hz and args.target_hz > 0) else "raw-fps"
+    print(f"source: {src_name}  [{conv_tag}, {pace_tag}, hfov={args.hfov_deg:.0f}, pitch={pitch_deg:+.1f}deg, yaw={yaw_deg:+.1f}deg, portrait={args.portrait_mode}]  (ESC/q to quit)")
+    for frame in iter_frames():
         m, m_wide = warp_matrices(frame.shape[1], frame.shape[0], args.hfov_deg, pitch_deg, args.no_warp, yaw_deg=yaw_deg)
         # single camera -> both slots, like modeld's 1-cam mode (different warps)
         new_img = np.stack([pack_frame(frame, m), pack_frame(frame, m_wide)])
@@ -732,7 +730,7 @@ def main():
         if abs(lead_v_kmh) < 0.5:
             lead_v_kmh = 0.0
         hud = [
-            f"openpilot {model_tag} | {provider} | {ms:.0f}ms | {conv_tag} | p{pitch_deg:+.1f} y{yaw_deg:+.1f} fov{args.hfov_deg:.0f} | f{n}",
+            f"openpilot {model_tag} | {provider} | {ms:.0f}ms | {conv_tag} {pace_tag} | p{pitch_deg:+.1f} y{yaw_deg:+.1f} fov{args.hfov_deg:.0f} | f{n}",
             f"speed(plan) {plan_v_kmh:.0f} km/h  accel {plan_a_disp:+.1f} m/s2",
             f"lane L p={lane_probs[1]:.2f} y={outs['lane_lines'][1,0,0]:+.1f}m | "
             f"R p={lane_probs[2]:.2f} y={outs['lane_lines'][2,0,0]:+.1f}m",
@@ -748,10 +746,10 @@ def main():
 
         if writer is None and args.save_video:
             vh, vw = annotated.shape[:2]
-            fps = cap.get(cv2.CAP_PROP_FPS) if cap is not None else 20.0
-            if not (5.0 <= fps <= 60.0):
-                fps = 20.0
-            writer = cv2.VideoWriter(args.save_video, cv2.VideoWriter_fourcc(*"mp4v"), fps, (vw, vh))
+            writer_fps = float(args.target_hz) if (not is_image and args.target_hz and args.target_hz > 0) else (
+                safe_cap_fps(cap) if cap is not None else MODEL_HZ
+            )
+            writer = cv2.VideoWriter(args.save_video, cv2.VideoWriter_fourcc(*"mp4v"), writer_fps, (vw, vh))
             if not writer.isOpened():
                 print(f"WARNING: could not open video writer for {args.save_video}", file=sys.stderr)
                 writer = None

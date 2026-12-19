@@ -1,6 +1,6 @@
 # openpilot car support in India
 
-Checked directly against [../openpilot-repo/docs/CARS.md](../openpilot-repo/docs/CARS.md).
+Checked against [comma.ai openpilot CARS.md](https://github.com/commaai/openpilot/blob/master/docs/CARS.md).
 
 ## Renault Kwid
 **Not supported.** Zero Renault vehicles appear in official openpilot `CARS.md`.

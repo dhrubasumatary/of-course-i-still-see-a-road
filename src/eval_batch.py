@@ -15,6 +15,7 @@ Usage:
 """
 import argparse
 import csv
+import json
 import os
 import sys
 import time
@@ -23,11 +24,32 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import run_model as rm  # noqa: E402
 import calibrate as cal  # noqa: E402
+import run_model as rm  # noqa: E402
+from video_io import DEFAULT_HFOV_DEG, MODEL_HZ, iter_video_frames, safe_cap_fps  # noqa: E402
 import onnxruntime as ort  # noqa: E402
 
 ROOT_DIR = rm.ROOT_DIR
+
+
+def load_manifest_videos(manifest_path):
+    with open(manifest_path, newline="", encoding="utf-8") as f:
+        return [r for r in csv.DictReader(f) if r["kind"] == "video"]
+
+
+def compute_window_starts(manifest_row, duration_s, n_windows, max_frames, target_hz=MODEL_HZ):
+    """Compute evenly spaced window start timestamps from manifest bounds."""
+    base_start = float(manifest_row.get("start_sec") or 0.0)
+    if n_windows <= 1 or duration_s < 22.0:
+        return [base_start]
+    raw_end = manifest_row.get("usable_end_sec") or ""
+    usable_end = min(duration_s, float(raw_end)) if str(raw_end).strip() else duration_s
+    hz = float(target_hz) if (target_hz and target_hz > 0) else 20.0
+    win_sec = max_frames / hz if max_frames else 12.5
+    last_start = usable_end - win_sec
+    if last_start <= base_start + 3.0:
+        return [base_start]
+    return [round(float(x), 1) for x in np.linspace(base_start, last_start, n_windows)]
 
 
 def load_session(model_spec, cpu=False):
@@ -57,15 +79,14 @@ def max_false_streak(ok_mask):
     return best
 
 
-def eval_video(runner, slices, video_path, rhd, start_sec=0.0, max_frames=300,
-               hfov_deg=60.0, fallback_pitch=-4.0, use_foe=True, save_dir="",
-               return_trace=False):
+def eval_video(runner, slices, video_path, rhd, start_sec=0.0, max_frames=250,
+               hfov_deg=DEFAULT_HFOV_DEG, fallback_pitch=-4.0, use_foe=True, save_dir="",
+               return_trace=False, target_hz=MODEL_HZ):
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise RuntimeError(f"could not open video: {video_path}")
-    fps = float(cap.get(cv2.CAP_PROP_FPS) or 20.0)
-    if not (5.0 <= fps <= 120.0):
-        fps = 20.0
+    fps_src = safe_cap_fps(cap, MODEL_HZ)
+    eval_hz = float(target_hz) if (target_hz and target_hz > 0) else fps_src
     if start_sec > 0:
         cap.set(cv2.CAP_PROP_POS_MSEC, start_sec * 1000.0)
 
@@ -105,17 +126,11 @@ def eval_video(runner, slices, video_path, rhd, start_sec=0.0, max_frames=300,
     best_shot = (-1.0, None)
     worst_shot = (999.0, None)
 
-    pending = first_raw
     n = 0
-    while n < max_frames:
-        if pending is not None:
-            raw_frame, pending = pending, None
-        else:
-            ret, raw_frame = cap.read()
-            if not ret or raw_frame is None:
-                break
-
-        frame, _ = rm.prepare_frame(raw_frame)
+    for frame, _, _ in iter_video_frames(
+        cap, target_hz=target_hz, max_frames=max_frames,
+        fallback_fps=fps_src, first_raw=first_raw,
+    ):
         m, m_wide = rm.warp_matrices(frame.shape[1], frame.shape[0], hfov_deg, pitch_deg, False, yaw_deg=yaw_deg)
         new_img = np.ascontiguousarray(np.stack([rm.pack_frame(frame, m), rm.pack_frame(frame, m_wide)]))
 
@@ -152,7 +167,7 @@ def eval_video(runner, slices, video_path, rhd, start_sec=0.0, max_frames=300,
                                              flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
                                              borderMode=cv2.BORDER_REPLICATE)
                 hud = [
-                    f"{'RHD' if rhd else 'LHD'} | {cal_status} p{pitch_deg:+.1f} y{yaw_deg:+.1f} | f{n} | {ms:.0f}ms",
+                    f"{'RHD' if rhd else 'LHD'} {eval_hz:.0f}Hz | {cal_status} p{pitch_deg:+.1f} y{yaw_deg:+.1f} | f{n} | {ms:.0f}ms",
                     f"laneL={l_p:.2f} laneR={r_p:.2f} lead={ld_p:.2f} x={lx:.0f}m",
                     f"engaged={eng:.2f} hb3={hb:.2f} edgeStd={re_std:.2f}m",
                 ]
@@ -177,11 +192,12 @@ def eval_video(runner, slices, video_path, rhd, start_sec=0.0, max_frames=300,
     e_arr = np.array(edge_std)
     both_mask = (l_arr > 0.5) & (r_arr > 0.5)
     both_ok = float(np.mean(both_mask) * 100.0)
-    streak_s = max_false_streak(both_mask) / fps
+    streak_s = max_false_streak(both_mask) / eval_hz
     stats = {
         "start_sec": round(start_sec, 1),
         "frames_eval": len(frame_ms),
-        "fps_src": round(fps, 1),
+        "fps_src": round(fps_src, 1),
+        "fps_eval": round(eval_hz, 1),
         "hfov_deg": round(hfov_deg, 0),
         "cal_status": cal_status,
         "cal_note": cal_note,
@@ -256,18 +272,18 @@ def main():
     ap.add_argument("--convs", nargs="*", default=None, help="override per-clip manifest RHD/LHD")
     ap.add_argument("--ids", nargs="*", default=None, help="optional subset of manifest IDs")
     ap.add_argument("--windows", type=int, default=1, help="sample N evenly spaced start windows per clip")
-    ap.add_argument("--hfov-deg", type=float, default=60.0)
+    ap.add_argument("--hfov-deg", type=float, default=DEFAULT_HFOV_DEG)
+    ap.add_argument("--target-hz", type=float, default=MODEL_HZ, help="model input cadence in Hz (default: 20.0; 0 = raw frames)")
     ap.add_argument("--use-foe", action=argparse.BooleanOptionalAction, default=True)
-    ap.add_argument("--max-frames", type=int, default=300)
-    ap.add_argument("--repro-check", action="store_true", help="run first clip twice and report max FP16 drift")
-    ap.add_argument("--out-csv", default=os.path.join(ROOT_DIR, "results", "eval_core_v2.csv"))
-    ap.add_argument("--out-md", default=os.path.join(ROOT_DIR, "results", "REPORT_DRAFT.md"))
+    ap.add_argument("--max-frames", type=int, default=250)
+    ap.add_argument("--repro-check", action="store_true", help="check run-to-run FP16 determinism per model")
+    ap.add_argument("--out-csv", default=os.path.join(ROOT_DIR, "results", "eval_track_a.csv"))
+    ap.add_argument("--out-md", default=os.path.join(ROOT_DIR, "results", "REPORT_AUTO.md"))
     ap.add_argument("--save-shots", action="store_true")
     ap.add_argument("--cpu", action="store_true")
     args = ap.parse_args()
 
-    with open(args.manifest, newline="", encoding="utf-8") as f:
-        rows = [r for r in csv.DictReader(f) if r["kind"] == "video"]
+    rows = load_manifest_videos(args.manifest)
     if args.ids:
         wanted = set(args.ids)
         rows = [r for r in rows if r["id"] in wanted]
@@ -276,37 +292,31 @@ def main():
         return 1
 
     results = []
-    repro_info = ""
+    repro_notes = []
     for model_spec in args.models:
         runner, slices, ckpt, prov = load_session(model_spec, cpu=args.cpu)
         print(f"\n=== Model: {model_spec} ({prov}) ckpt={ckpt[:24]}... ===")
 
-        if args.repro_check and not repro_info:
+        if args.repro_check:
             r0 = rows[0]
             vp0 = os.path.join(ROOT_DIR, r0["file"])
-            ss0 = 165.0 if r0["id"] == "road_guwahati" else 0.0
+            ss0 = float(r0.get("start_sec") or 0.0)
             is_rhd0 = r0["traffic"].strip().upper() == "RHD"
             _, tr1 = eval_video(runner, slices, vp0, is_rhd0, start_sec=ss0, max_frames=80,
-                                hfov_deg=args.hfov_deg, use_foe=args.use_foe, return_trace=True)
+                                hfov_deg=args.hfov_deg, use_foe=args.use_foe,
+                                return_trace=True, target_hz=args.target_hz)
             _, tr2 = eval_video(runner, slices, vp0, is_rhd0, start_sec=ss0, max_frames=80,
-                                hfov_deg=args.hfov_deg, use_foe=args.use_foe, return_trace=True)
+                                hfov_deg=args.hfov_deg, use_foe=args.use_foe,
+                                return_trace=True, target_hz=args.target_hz)
             max_diff = float(np.max(np.abs(tr1 - tr2)))
-            repro_info = f"`{r0['id']}` ({model_spec}) run1 vs run2 max prob diff = `{max_diff:.6f}` over {len(tr1)} frames"
-            print("REPRO CHECK:", repro_info)
+            note = f"`{r0['id']}` ({model_spec}) max_diff=`{max_diff:.6f}` ({len(tr1)} frames @ {args.target_hz:.0f}Hz)"
+            repro_notes.append(note)
+            print("REPRO CHECK:", note)
 
         for r in rows:
             vpath = os.path.join(ROOT_DIR, r["file"])
             dur = video_duration_sec(vpath)
-            if args.windows > 1 and dur >= 22.0:
-                base_start = 165.0 if r["id"] == "road_guwahati" else 0.0
-                # Stay clear of last ~12% on kapi_night where phone rotates sideways
-                usable_end = min(dur - 12.0, 48.0 if r["id"] == "kapi_night" else dur - 12.0)
-                if usable_end <= base_start + 3.0:
-                    starts = [base_start]
-                else:
-                    starts = [round(float(x), 1) for x in np.linspace(base_start, usable_end, args.windows)]
-            else:
-                starts = [165.0 if r["id"] == "road_guwahati" else 0.0]
+            starts = compute_window_starts(r, dur, args.windows, args.max_frames, target_hz=args.target_hz)
 
             convs = args.convs if args.convs else [r["traffic"].strip().lower()]
             for conv in convs:
@@ -316,7 +326,7 @@ def main():
                                 if args.save_shots else "")
                     stats = eval_video(runner, slices, vpath, is_rhd, start_sec=s_sec,
                                        max_frames=args.max_frames, hfov_deg=args.hfov_deg,
-                                       use_foe=args.use_foe, save_dir=shot_dir)
+                                       use_foe=args.use_foe, save_dir=shot_dir, target_hz=args.target_hz)
                     if stats is None:
                         continue
                     rec = {"id": r["id"], "tier": r.get("tier", ""), "location": r["location"],
@@ -330,6 +340,7 @@ def main():
                           f"edge={stats['edge_std_med']:.2f}/{stats['edge_std_p90']:.2f}m | "
                           f"lead={stats['lead_p_med']:.2f} eng={stats['engaged_med']:.2f} {stats['ms_median']:.1f}ms")
 
+    repro_info = "; ".join(repro_notes)
     if results:
         os.makedirs(os.path.dirname(args.out_csv) or ".", exist_ok=True)
         with open(args.out_csv, "w", newline="", encoding="utf-8") as f:
@@ -337,6 +348,15 @@ def main():
             w.writeheader()
             w.writerows(results)
         write_markdown_report(results, args.out_md, repro_info=repro_info)
+        meta_path = os.path.splitext(args.out_csv)[0] + "_meta.json"
+        with open(meta_path, "w", encoding="utf-8") as mf:
+            json.dump({
+                "target_hz": args.target_hz,
+                "hfov_deg": args.hfov_deg,
+                "windows": args.windows,
+                "max_frames": args.max_frames,
+                "repro_info": repro_info,
+            }, mf, indent=2)
         print(f"\nSaved {len(results)} rows -> {args.out_csv}")
         print(f"Saved report -> {args.out_md}")
     return 0

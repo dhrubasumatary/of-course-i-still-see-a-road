@@ -18,7 +18,10 @@ if SRC_DIR not in sys.path:
 
 import calibrate as cal  # noqa: E402
 import eval_batch as eb  # noqa: E402
+import fetch_clips as fc  # noqa: E402
 import run_model as rm  # noqa: E402
+import summarize as sm  # noqa: E402
+import video_io as vio  # noqa: E402
 
 
 class TestCameraGeometry(unittest.TestCase):
@@ -166,6 +169,73 @@ class TestEvalMetrics(unittest.TestCase):
         self.assertEqual(eb.max_false_streak([False, False, False]), 3)
         self.assertEqual(eb.max_false_streak([True, False, False, True, False, False, False, True]), 3)
         self.assertEqual(eb.max_false_streak([]), 0)
+
+
+class TestTemporalPacingAndCalibrate(unittest.TestCase):
+    def test_resample_30fps_to_20hz_preserves_duration(self):
+        # 2.0s at 30 FPS -> 60 frames; resampling at 20 Hz yields 40 frames (0.00..1.95s)
+        ts_30 = [i / 30.0 for i in range(60)]
+        idx = vio.resample_timestamps_to_hz(ts_30, target_hz=20.0)
+        self.assertEqual(len(idx), 40)
+        for k, i in enumerate(idx):
+            self.assertLessEqual(abs(ts_30[i] - k * 0.05), (1.0 / 60.0) + 1e-6)
+
+    def test_resample_20fps_is_identity_and_10fps_repeats(self):
+        ts_20 = [i * 0.05 for i in range(25)]
+        self.assertEqual(vio.resample_timestamps_to_hz(ts_20, target_hz=20.0), list(range(25)))
+
+        ts_10 = [i * 0.1 for i in range(10)]  # 0.0..0.9s
+        idx_up = vio.resample_timestamps_to_hz(ts_10, target_hz=20.0)
+        self.assertEqual(len(idx_up), 19)  # 0.00..0.90s at 50ms steps
+
+    def test_fit_foe_ransac_rejects_inward_oncoming_flow(self):
+        w, h = 640, 360
+        true_foe = np.array([420.0, 220.0])
+        rng = np.random.default_rng(7)
+        angles = np.linspace(0.15, 2 * np.pi - 0.15, 45)
+        radii = rng.uniform(50.0, 150.0, size=len(angles))
+        p_bg = true_foe + np.column_stack([np.cos(angles) * radii, np.sin(angles) * radii])
+        p_bg[:, 0] = np.clip(p_bg[:, 0], 20, w - 20)
+        p_bg[:, 1] = np.clip(p_bg[:, 1], 20, h - 20)
+        f_bg = 0.06 * (p_bg - true_foe)
+
+        # Fake cluster converging INWARD at (180, 110): collinear lines, opposite sign
+        fake_pt = np.array([180.0, 110.0])
+        ang2 = np.linspace(0.2, 2 * np.pi - 0.2, 35)
+        p_in = fake_pt + 70.0 * np.column_stack([np.cos(ang2), np.sin(ang2)])
+        f_in = -0.10 * (p_in - fake_pt)
+
+        fx, fy, inl = cal.fit_foe_ransac(np.vstack([p_bg, p_in]), np.vstack([f_bg, f_in]), w, h)
+        self.assertAlmostEqual(fx, true_foe[0], delta=2.0)
+        self.assertAlmostEqual(fy, true_foe[1], delta=2.0)
+        self.assertGreaterEqual(inl, 40)
+
+    def test_unified_default_hfov(self):
+        self.assertEqual(cal.DEFAULT_HFOV_DEG, 60.0)
+        self.assertEqual(rm.DEFAULT_HFOV_DEG, 60.0)
+
+
+class TestManifestAndFetch(unittest.TestCase):
+    def test_manifest_exclusions_and_windows(self):
+        manifest = os.path.join(ROOT_DIR, "data", "manifest.csv")
+        excluded = sm.load_excluded_windows(manifest)
+        self.assertIn(("kapi_night", 1), excluded)
+        self.assertIn(("arunachal_sela_road", 0), excluded)
+        self.assertIn(("arunachal_sela_road", 1), excluded)
+
+        rows = {r["id"]: r for r in eb.load_manifest_videos(manifest)}
+        starts_ghy = eb.compute_window_starts(rows["road_guwahati"], 333.2, 2, 250, target_hz=20.0)
+        self.assertEqual(starts_ghy[0], 165.0)
+        self.assertAlmostEqual(starts_ghy[1], 320.7, places=1)
+
+        starts_kapi = eb.compute_window_starts(rows["kapi_night"], 60.0, 2, 250, target_hz=20.0)
+        self.assertEqual(starts_kapi, [0.0, 35.5])
+        starts_25 = eb.compute_window_starts(rows["us_la_freeway"], 25.0, 2, 250, target_hz=20.0)
+        self.assertEqual(starts_25, [0.0, 12.5])
+
+    def test_parse_youtube_source_ref(self):
+        self.assertEqual(fc.parse_youtube_source_ref("youtube:N4ibi3yPtXQ@02:00-02:25"), ("N4ibi3yPtXQ", 120, 145))
+        self.assertIsNone(fc.parse_youtube_source_ref("local:road_guwahati.mp4"))
 
 
 if __name__ == "__main__":

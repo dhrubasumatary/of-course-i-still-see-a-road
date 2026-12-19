@@ -1,0 +1,7 @@
+{
+  "target_hz": 20.0,
+  "hfov_deg": 60.0,
+  "windows": 2,
+  "max_frames": 250,
+  "repro_info": "`us_la_freeway` (small) max_diff=`0.000000` (70 frames @ 20Hz); `us_la_freeway` (big) max_diff=`0.000000` (70 frames @ 20Hz)"
+}

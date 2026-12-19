@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-cpu.txt
+      - name: Import smoke check
+        run: |
+          python -c "import sys; sys.path.insert(0, 'src'); import video_io, calibrate, run_model, eval_batch, summarize, download_model, fetch_clips; print('imports OK')"
+      - name: Run CPU unit tests
+        run: python -m unittest discover -s tests -v

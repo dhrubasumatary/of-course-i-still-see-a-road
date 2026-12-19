@@ -18,24 +18,27 @@ Read the full write-up in [REPORT.md](REPORT.md) or the [web report with videos]
 ## Run it yourself
 
 ```powershell
-# 1. Fetch and SHA256-verify the 792 MB big model from comma.ai on Hugging Face
+# 1. Fetch and SHA256-verify both small (70 MB) and big (792 MB) models
 .venv\Scripts\python.exe src\download_model.py
 
-# 2. Run the CPU-only unit tests (no GPU or weights required)
+# 2. Run the CPU-only unit tests (no GPU or weights required; use requirements-cpu.txt on Linux/CPU)
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 
-# 3. Estimate camera pitch and yaw from optical flow on any driving clip
-.venv\Scripts\python.exe src\calibrate.py data\raw\videos\himalaya_zojila_25s.mp4 --hfov-deg 60 --save results\comparisons\foe_zojila.jpg
+# 3. Fetch public YouTube benchmark clips from data/manifest.csv (requires yt-dlp + ffmpeg)
+.venv\Scripts\python.exe src\fetch_clips.py --dry-run
 
-# 4. Run the big model on a video (auto pitch+yaw, RHD = drive on left)
-.venv\Scripts\python.exe src\run_model.py --model big --rhd --auto-foe --source data\raw\videos\road_guwahati.mp4 --start-sec 165 --frames 450
+# 4. Estimate camera pitch and yaw from optical flow on any driving clip
+.venv\Scripts\python.exe src\calibrate.py data\raw\videos\himalaya_zojila_25s.mp4 --save results\comparisons\foe_zojila.jpg
 
-# 5. Run the multi-window benchmark and regenerate summary tables
+# 5. Run the big model on a video (paced at 20 Hz, auto pitch+yaw, RHD = drive on left)
+.venv\Scripts\python.exe src\run_model.py --model big --rhd --auto-foe --source data\raw\videos\road_guwahati.mp4 --start-sec 165 --frames 300
+
+# 6. Run the 20 Hz multi-window benchmark and regenerate summary tables
 .venv\Scripts\python.exe src\eval_batch.py --models small big --windows 2 --max-frames 250 --repro-check --save-shots --out-csv results\eval_track_a.csv --out-md results\REPORT_AUTO.md
-.venv\Scripts\python.exe src\summarize.py
+.venv\Scripts\python.exe src\summarize.py --csv results\eval_track_a.csv --manifest data\manifest.csv --out-md results\REPORT_AUTO.md
 ```
 
-Raw YouTube clips are not redistributed in this repo. Video IDs and timestamps live in [data/manifest.csv](data/manifest.csv), so you can grab the same 25-second segments with `yt-dlp --js-runtimes node` and `ffmpeg`.
+Raw YouTube clips are not redistributed in this repo. Video IDs and timestamps live in [data/manifest.csv](data/manifest.csv), and [src/fetch_clips.py](src/fetch_clips.py) downloads/slices them with `yt-dlp` and `ffmpeg`.
 
 ## Files
 
@@ -43,17 +46,20 @@ Raw YouTube clips are not redistributed in this repo. Video IDs and timestamps l
 README.md                 # This page
 REPORT.md                 # Full findings, screenshots, traps, and credits
 LICENSE                   # MIT for code and docs
-requirements.txt          # Pinned Python/CUDA/ORT dependencies
+requirements.txt          # Pinned Windows CUDA 12.3 runtime dependencies
+requirements-cpu.txt      # Cross-platform CPU / CI dependencies
 src/
-  run_model.py            # Small/big ONNX runner (CUDA IOBinding, FOE pitch+yaw, RHD, portrait crop)
-  calibrate.py            # RANSAC optical-flow vanishing-point estimator and sanity guard
-  eval_batch.py           # Multi-window evaluator (percentiles, drop streaks, GPU repro check)
-  summarize.py            # Tier-level aggregator (skips confirmed rotated/in-cabin windows)
-  download_model.py       # Hugging Face downloader with SHA256 check
+  run_model.py            # Small/big ONNX runner (20 Hz, CUDA IOBinding, FOE sanity, RHD)
+  video_io.py             # Shared EXIF/portrait prep and 20 Hz timestamp resampling
+  calibrate.py            # Chunked outward-ray RANSAC FOE estimator and sanity guard
+  eval_batch.py           # 20 Hz multi-window evaluator (manifest bounds, drop streaks, repro)
+  summarize.py            # Tier-level aggregator driven by data/manifest.csv
+  download_model.py       # Hugging Face downloader + SHA256 verifier for small and big models
+  fetch_clips.py          # Manifest-driven YouTube clip downloader/cutter (yt-dlp + ffmpeg)
 tests/
-  test_core.py            # 17 CPU-only unit tests
+  test_core.py            # 23 CPU-only unit tests (runs in GitHub Actions CI)
 data/
-  manifest.csv            # Clip metadata, scene tags, and source video IDs
+  manifest.csv            # Clip metadata, windows, exclusions, tags, and source IDs
 results/
   eval_track_a.csv        # All 70 evaluation rows
   REPORT_AUTO.md          # Auto-generated table from the CSV
