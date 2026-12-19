@@ -1,0 +1,28 @@
+# Python & environments
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Large model weights & upstream clone
+models/*.onnx
+models/*.pkl
+openpilot-repo/
+
+# Local-only personal planning / business notes / scratch drafts
+ROADMAP.md
+docs/02_cuda_and_opportunities.md
+results/REPORT_DRAFT.md
+
+# Raw media, rendered videos, bulk shot dumps, personal archive
+data/raw/
+results/videos/
+results/eval_shots/
+results/eval_shots_v2/
+archive/
+
+# Keep docs, code, manifest, benchmark CSVs, and curated images tracked
+!data/manifest.csv
+!results/comparisons/*.jpg
+!results/*.csv
+!results/REPORT_AUTO.md

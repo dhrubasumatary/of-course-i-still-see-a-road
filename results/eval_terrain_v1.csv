@@ -1,0 +1,10 @@
+id,location,road_type,lighting,model,conv,frames_eval,hfov_deg,pitch_deg,yaw_deg,ms_median,lane_L_mean,lane_R_mean,both_lanes_pct,lead_p_mean,edge_std_med,engaged_mean,hb3_max,ttc_lt_3s_frames
+us_la_freeway,Los Angeles (USA),US freeway,day,big,lhd,290,60.0,-11.7,-13.8,26.3,0.869,0.944,100.0,0.552,1.31,0.182,0.0,0
+road_guwahati,Guwahati (GS Road / highway),divided highway,day,big,rhd,290,60.0,-3.9,-8.2,26.4,0.794,0.852,81.7,0.982,1.09,0.228,0.001,0
+kapi_night,Guwahati,highway,night/wet,big,rhd,290,60.0,1.0,1.7,27.1,0.918,0.863,97.6,0.102,0.71,0.164,0.001,0
+flyover_street,Guwahati,unmarked city street,dusk,big,rhd,290,60.0,10.7,18.4,17.8,0.105,0.055,0.0,0.253,6.11,0.157,0.001,0
+blr_city_dashcam,Bengaluru,urban city road,day,big,rhd,290,60.0,-6.4,-2.6,19.3,0.183,0.31,0.0,0.952,2.04,0.177,0.001,0
+ne_meghalaya,Meghalaya (Northeast),hill road,day,big,rhd,290,60.0,-10.4,-2.3,28.5,0.174,0.208,2.8,0.694,0.48,0.08,0.005,0
+himalaya_zojila,Zoji La Pass (Himalayas),unpaved mountain pass,day,big,rhd,290,60.0,-1.3,22.2,22.4,0.056,0.088,0.0,0.912,5.6,0.017,0.001,0
+kashmir_gulmarg_rain,Gulmarg (Kashmir),wet mountain road,rain/overcast,big,rhd,290,60.0,0.7,10.7,22.7,0.126,0.191,0.0,0.897,2.06,0.106,0.0,0
+kerala_munnar_ghat,Munnar (Kerala),winding ghat road,day,big,rhd,290,60.0,-7.0,0.4,23.0,0.472,0.744,49.0,0.002,0.72,0.294,0.001,0

@@ -1,0 +1,18 @@
+id,location,road_type,lighting,model,conv,window_idx,start_sec,frames_eval,fps_src,hfov_deg,cal_status,cal_note,pitch_deg,yaw_deg,ms_median,both_lanes_pct,max_drop_streak_s,lane_L_p10,lane_L_med,lane_R_p10,lane_R_med,lead_p_med,edge_std_med,edge_std_p90,engaged_med,hb3_max,ttc_lt_3s_frames
+road_guwahati,Guwahati (GS Road / highway),divided highway,day,big,rhd,0,165.0,240,30.0,60.0,FOE_OK,inl=1288,-3.9,-8.2,13.8,96.7,0.27,0.68,0.95,0.86,0.95,1.0,1.04,1.8,0.21,0.0,0
+road_guwahati,Guwahati (GS Road / highway),divided highway,day,big,rhd,1,321.2,240,30.0,60.0,FOE_OK,inl=864,-11.2,0.8,13.8,0.0,8.0,0.02,0.09,0.05,0.37,0.16,5.2,10.09,0.18,0.007,0
+kapi_night,Guwahati,highway,night/wet,big,rhd,0,0.0,240,30.1,60.0,FOE_OK,inl=708,1.0,1.7,13.9,97.9,0.07,0.86,0.94,0.76,0.91,0.03,0.71,0.94,0.15,0.001,0
+kapi_night,Guwahati,highway,night/wet,big,rhd,1,32.8,240,30.1,60.0,FOE_OK,inl=814,-8.8,19.6,14.0,0.0,7.98,0.01,0.02,0.02,0.08,0.44,7.47,17.91,0.23,0.007,0
+flyover_street,Guwahati,unmarked city street,dusk,big,rhd,0,0.0,240,30.0,60.0,FOE_REJECTED,"pitch_out_of_range(+10.7 not in [-20,+5])",-4.0,0.0,14.1,0.0,8.0,0.01,0.02,0.01,0.04,0.69,2.28,4.18,0.06,0.001,0
+us_la_freeway,Los Angeles (USA),US freeway,day,big,lhd,0,0.0,240,30.0,60.0,FOE_OK,inl=2615,-11.7,-13.8,13.9,100.0,0.0,0.76,0.89,0.89,0.95,0.5,1.29,1.64,0.18,0.0,0
+us_la_freeway,Los Angeles (USA),US freeway,day,big,lhd,1,13.0,240,30.0,60.0,FOE_OK,inl=3526,-12.2,-8.9,13.9,100.0,0.0,0.83,0.92,0.84,0.94,1.0,0.97,1.11,0.3,0.0,0
+blr_city_dashcam,Bengaluru,urban city road,day,big,rhd,0,0.0,240,30.0,60.0,FOE_OK,inl=1340,-6.4,-2.6,13.9,0.0,8.0,0.05,0.17,0.17,0.31,0.98,2.15,2.98,0.17,0.001,0
+blr_city_dashcam,Bengaluru,urban city road,day,big,rhd,1,13.0,240,30.0,60.0,FOE_OK,inl=1769,-6.9,-2.1,13.9,42.5,3.13,0.22,0.43,0.54,0.75,1.0,1.39,1.67,0.34,0.0,0
+ne_meghalaya,Meghalaya (Northeast),hill road,day,big,rhd,0,0.0,240,30.0,60.0,FOE_OK,inl=1302,-10.4,-2.3,13.9,3.3,7.5,0.08,0.16,0.03,0.18,0.82,0.46,0.58,0.08,0.004,0
+ne_meghalaya,Meghalaya (Northeast),hill road,day,big,rhd,1,13.0,240,30.0,60.0,FOE_OK,inl=1497,-10.3,-1.6,14.0,0.0,8.0,0.14,0.26,0.15,0.26,1.0,0.73,1.11,0.1,0.0,0
+himalaya_zojila,Zoji La Pass (Himalayas),unpaved mountain pass,day,big,rhd,0,0.0,240,30.0,60.0,FOE_OK,inl=1130,-1.3,22.2,14.1,0.0,8.01,0.01,0.04,0.02,0.06,0.95,5.32,8.47,0.02,0.001,0
+himalaya_zojila,Zoji La Pass (Himalayas),unpaved mountain pass,day,big,rhd,1,13.0,240,30.0,60.0,FOE_REJECTED,low_inliers(5<120),-4.0,0.0,14.0,0.0,8.01,0.01,0.02,0.01,0.02,0.17,3.33,4.66,0.01,0.0,0
+kashmir_gulmarg_rain,Gulmarg (Kashmir),wet mountain road,rain/overcast,big,rhd,0,0.0,240,30.0,60.0,FOE_OK,inl=1291,0.7,10.7,14.0,0.0,8.0,0.04,0.12,0.05,0.18,0.96,2.17,4.39,0.09,0.0,0
+kashmir_gulmarg_rain,Gulmarg (Kashmir),wet mountain road,rain/overcast,big,rhd,1,13.0,240,30.0,60.0,FOE_OK,inl=1234,0.1,10.1,14.0,0.0,8.0,0.09,0.21,0.16,0.28,0.99,1.05,1.43,0.15,0.001,0
+kerala_munnar_ghat,Munnar (Kerala),winding ghat road,day,big,rhd,0,0.0,240,25.0,60.0,FOE_OK,inl=669,-7.0,0.4,14.0,41.7,3.76,0.06,0.33,0.3,0.82,0.0,0.72,1.81,0.19,0.001,0
+kerala_munnar_ghat,Munnar (Kerala),winding ghat road,day,big,rhd,1,13.0,240,25.0,60.0,FOE_OK,inl=594,-7.9,-0.1,14.2,74.6,1.8,0.05,0.72,0.12,0.85,0.0,0.55,2.68,0.16,0.001,0
