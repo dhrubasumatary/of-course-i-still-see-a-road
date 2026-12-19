@@ -215,6 +215,16 @@ class TestTemporalPacingAndCalibrate(unittest.TestCase):
         self.assertEqual(cal.DEFAULT_HFOV_DEG, 60.0)
         self.assertEqual(rm.DEFAULT_HFOV_DEG, 60.0)
 
+    def test_upscale_for_display_preserves_homography_projection(self):
+        small = np.zeros((360, 640, 3), dtype=np.uint8)
+        m = rm.warp_matrix(640, 360, 60.0, -4.0, rm.MED_FL, rm.MED_CX, rm.MED_CY)
+        disp, m_disp, scale = vio.upscale_for_display(small, m, min_width=1280)
+        self.assertEqual(disp.shape[:2], (720, 1280))
+        self.assertAlmostEqual(scale, 2.0, places=6)
+        p_raw = rm.model_px_to_src(np.array([[rm.MED_CX, rm.MED_CY]]), m)[0]
+        p_up = rm.model_px_to_src(np.array([[rm.MED_CX, rm.MED_CY]]), m_disp)[0]
+        np.testing.assert_allclose(p_up, p_raw * 2.0, atol=1e-5)
+
 
 class TestManifestAndFetch(unittest.TestCase):
     def test_manifest_exclusions_and_windows(self):

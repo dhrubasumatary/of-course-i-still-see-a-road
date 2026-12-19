@@ -101,6 +101,26 @@ def safe_cap_fps(cap, fallback=MODEL_HZ):
     return fps if (5.0 <= fps <= 120.0) else float(fallback)
 
 
+def upscale_for_display(frame, m_model2src, min_width=0):
+    """Optionally upscale display canvas before drawing vector HUD/boxes.
+
+    Keeps model warping strictly at native resolution while rendering sharp
+    anti-aliased text, boxes, and lane polylines for high-DPI desktop viewing.
+    Returns (disp_frame, m_disp, scale).
+    """
+    h, w = frame.shape[:2]
+    if not min_width or w >= min_width:
+        return frame, m_model2src, 1.0
+    scale = float(min_width) / float(w)
+    new_w = (int(round(w * scale)) // 2) * 2
+    new_h = (int(round(h * scale)) // 2) * 2
+    scale_x = new_w / float(w)
+    scale_y = new_h / float(h)
+    disp = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+    m_disp = np.diag([scale_x, scale_y, 1.0]) @ m_model2src
+    return disp, m_disp, scale_x
+
+
 def iter_video_frames(cap, target_hz=MODEL_HZ, max_frames=0, fallback_fps=None,
                       rotate_deg=0, portrait_mode="crop", crop_y=0.68, first_raw=None):
     """Stream prepared BGR frames paced to `target_hz` using real frame timestamps.

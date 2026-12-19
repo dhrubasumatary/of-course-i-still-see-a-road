@@ -61,7 +61,7 @@ src/
   download_model.py       # Hugging Face downloader + SHA256 verifier (small, big, rtdetr)
   fetch_clips.py          # Manifest-driven YouTube clip downloader/cutter (yt-dlp + ffmpeg)
 tests/
-  test_core.py            # 26 CPU-only unit tests (runs in GitHub Actions CI)
+  test_core.py            # 27 CPU-only unit tests (runs in GitHub Actions CI)
 data/
   manifest.csv            # Clip metadata, windows, exclusions, tags, and source IDs
 results/

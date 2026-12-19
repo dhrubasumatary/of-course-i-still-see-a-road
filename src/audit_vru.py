@@ -42,7 +42,7 @@ except Exception:
 import onnxruntime as ort  # noqa: E402
 import calibrate as cal  # noqa: E402
 import run_model as rm  # noqa: E402
-from video_io import DEFAULT_HFOV_DEG, MODEL_HZ, iter_video_frames, safe_cap_fps  # noqa: E402
+from video_io import DEFAULT_HFOV_DEG, MODEL_HZ, iter_video_frames, safe_cap_fps, upscale_for_display  # noqa: E402
 
 RTDETR_DEFAULT = os.path.join(rm.ROOT_DIR, "models", "rtdetr_r18vd.onnx")
 
@@ -283,6 +283,7 @@ def main():
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--save-image", default="")
     ap.add_argument("--save-video", default="")
+    ap.add_argument("--display-width", type=int, default=0, help="upscale display canvas before drawing overlays")
     ap.add_argument("--out-json", default="")
     args = ap.parse_args()
 
@@ -356,8 +357,14 @@ def main():
             f"lanes={risk['both_lanes']} lead={risk['lead_p']:.2f}",
             f"vru={len([d for d in last_dets if d['is_vru']])} blind={len(risk['blind_vrus'])}",
         ]
-        ann = rm.draw_overlay(vis_base, outs, m, warped, hud)
-        draw_vru_boxes(ann, last_dets, risk["blind_vrus"])
+        disp_base, m_disp, dscale = upscale_for_display(vis_base, m, args.display_width)
+        ann = rm.draw_overlay(disp_base, outs, m_disp, warped, hud)
+        if dscale != 1.0:
+            dets_disp = [{**d, "box": tuple(int(round(v * dscale)) for v in d["box"])} for d in last_dets]
+            blind_disp = [{**d, "box": tuple(int(round(v * dscale)) for v in d["box"])} for d in risk["blind_vrus"]]
+        else:
+            dets_disp, blind_disp = last_dets, risk["blind_vrus"]
+        draw_vru_boxes(ann, dets_disp, blind_disp)
         last_annotated = ann
         score_shot = len(risk["blind_vrus"]) * 10 + len([d for d in last_dets if d["is_vru"]])
         if risk["blind_vrus"] and (score_shot > peak_blind[0]):

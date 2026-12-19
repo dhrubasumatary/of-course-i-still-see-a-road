@@ -58,6 +58,7 @@ from video_io import (  # noqa: E402
     load_image_bgr,
     prepare_frame,
     safe_cap_fps,
+    upscale_for_display,
 )
 
 # --- model constants, copied from openpilot/selfdrive/modeld/constants.py ----
@@ -580,6 +581,7 @@ def main():
     ap.add_argument("--loop", action="store_true", help="loop video/image sources")
     ap.add_argument("--save-image", default="", help="write last annotated frame to this PNG/JPG path")
     ap.add_argument("--save-video", default="", help="write annotated video to this MP4 path")
+    ap.add_argument("--display-width", type=int, default=0, help="upscale display canvas before drawing HUD/overlays")
     ap.add_argument("--lat-t", type=float, default=0.25, help="lateral action time (modeld action_t[0])")
     ap.add_argument("--long-t", type=float, default=0.75, help="longitudinal action time (modeld action_t[1])")
     args = ap.parse_args()
@@ -753,7 +755,8 @@ def main():
             f"v={lead_v_kmh:.0f}km/h",
             f"engaged p={outs['meta'][0]:.2f}  desire={int(np.argmax(outs['desire_state']))}",
         ]
-        annotated = draw_overlay(frame, outs, m, warped_view, hud)
+        disp_frame, m_disp, _ = upscale_for_display(frame, m, args.display_width)
+        annotated = draw_overlay(disp_frame, outs, m_disp, warped_view, hud)
         last_annotated = annotated
 
         if args.save_every and args.save_dir and (n % args.save_every == 0):
