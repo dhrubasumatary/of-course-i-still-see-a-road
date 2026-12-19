@@ -197,6 +197,34 @@
     }
     .tag-big { background: #e8f0fe; color: #174ea6; }
     .tag-small { background: #f1f3f4; color: #3c4043; }
+    .audit-box {
+      border: 1px solid #cccccc;
+      border-left: 4px solid #111111;
+      background: #fafafa;
+      padding: 18px 20px;
+      margin: 24px 0 28px;
+      border-radius: 3px;
+    }
+    .audit-box h2 {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+    }
+    .cta-btn {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 9px 16px;
+      background: #111111;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      border-radius: 3px;
+      text-decoration: none;
+    }
+    .cta-btn:hover {
+      background: #2a7ae2;
+      text-decoration: none;
+    }
     .small-note {
       font-size: 13px;
       color: var(--muted);
@@ -226,6 +254,7 @@
         <a href="#numbers">Numbers</a>
         <a href="#videos">Clips</a>
         <a href="#screenshots">Screenshots</a>
+        <a href="#audit">TSP Audit</a>
         <a href="eval_track_a.csv">CSV</a>
         <a href="https://github.com/dhrubasumatary/of-course-i-still-see-a-road">GitHub</a>
       </nav>
@@ -537,6 +566,19 @@
     <p>
       Main limitations remaining: unknown YouTube dashcams assume <code>hfov_deg = 60&deg;</code>, and Focus of Expansion calibration runs once per 25-second window instead of continuously tracking pitch changes across speed bumps and hills.
     </p>
+
+    <section class="audit-box" id="audit">
+      <h2>For Indian telematics &amp; dashcam teams</h2>
+      <p>
+        Crooked windshield mounts and dense two-wheeler/auto-rickshaw traffic cause constant false FCW/LDW triggers across fleet dashcams. This pipeline pairs rolling online optical-flow calibration (<code>OnlineCalibrator</code> in <code>src/calibrate.py</code>) with an Apache-2.0 <code>RT-DETR</code> India VRU failure auditor (<code>src/audit_vru.py</code>, zero AGPL-3.0 or CC-BY-NC dependencies, built-in face &amp; plate blurring for DPDP safety).
+      </p>
+      <p>
+        Send one raw <code>10-25 s</code> dashcam clip (any mounting angle, night, monsoon, or congested corridor) and receive back calibrated <code>20 Hz</code> overlays, VRU blind-spot logs, and a clean failure-mode breakdown.
+      </p>
+      <a class="cta-btn" href="https://github.com/dhrubasumatary/of-course-i-still-see-a-road/issues/new?title=Dashcam+Calibration+%26+Failure+Audit+Request&amp;body=Fleet+%2F+camera+model%3A%0AClip+FPS+%26+issue+(alert+fatigue%2C+tilted+mount%2C+VRU+misses)%3A%0AClip+link+(10-25s)%3A">
+        Request a free 1-hour Indian dashcam calibration &amp; failure audit
+      </a>
+    </section>
 
     <h2>9. Reproduce</h2>
     <p>

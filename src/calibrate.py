@@ -11,6 +11,7 @@ Usage:
   .venv\\Scripts\\python.exe src\\calibrate.py data\\raw\\videos\\us_la_freeway_25s.mp4 --save results\\comparisons\\cal_us_la.jpg
 """
 import argparse
+from collections import deque
 import os
 import sys
 
@@ -22,6 +23,31 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from video_io import DEFAULT_HFOV_DEG, MODEL_HZ, iter_video_frames  # noqa: E402
+
+
+def extract_flow_vectors(prev_gray, curr_gray, w, h, min_mag=1.8):
+    """Extract moderate forward-motion sparse Lucas-Kanade vectors in the road/sky band.
+
+    Returns (p0, flow, med_mag) or (None, None, 0.0) when sparse tracking fails.
+    """
+    pts = cv2.goodFeaturesToTrack(prev_gray, maxCorners=160, qualityLevel=0.02, minDistance=14)
+    if pts is None or len(pts) < 12:
+        return None, None, 0.0
+    nxt_pts, status, _ = cv2.calcOpticalFlowPyrLK(
+        prev_gray, curr_gray, pts, None, winSize=(19, 19), maxLevel=3,
+    )
+    good = status.reshape(-1) == 1
+    if not np.any(good):
+        return None, None, 0.0
+    p0 = pts[good].reshape(-1, 2)
+    flow = nxt_pts[good].reshape(-1, 2) - p0
+    mag = np.hypot(flow[:, 0], flow[:, 1])
+    med_mag = float(np.median(mag)) if len(mag) else 0.0
+    keep = (mag > min_mag) & (mag < 0.08 * w)
+    keep &= (p0[:, 1] > 0.15 * h) & (p0[:, 1] < 0.88 * h)
+    if int(keep.sum()) < 6:
+        return None, None, med_mag
+    return p0[keep], flow[keep], med_mag
 
 
 def fit_foe_ransac(p0, flow, w, h, seed=42, n_iter=600):
@@ -140,21 +166,10 @@ def estimate_foe(video_path, start_sec=0.0, max_pairs=75, step=2, save_debug="",
             if curr is None:
                 break
             curr_gray = cv2.cvtColor(curr, cv2.COLOR_BGR2GRAY)
-            pts = cv2.goodFeaturesToTrack(prev_gray, maxCorners=160, qualityLevel=0.02, minDistance=14)
-            if pts is not None and len(pts) >= 12:
-                nxt_pts, status, _ = cv2.calcOpticalFlowPyrLK(
-                    prev_gray, curr_gray, pts, None, winSize=(19, 19), maxLevel=3,
-                )
-                good = status.reshape(-1) == 1
-                p0 = pts[good].reshape(-1, 2)
-                p1 = nxt_pts[good].reshape(-1, 2)
-                flow = p1 - p0
-                mag = np.hypot(flow[:, 0], flow[:, 1])
-                keep = (mag > 1.8) & (mag < 0.08 * w)
-                keep &= (p0[:, 1] > 0.15 * h) & (p0[:, 1] < 0.88 * h)
-                if keep.sum() >= 6:
-                    pts_list.append(p0[keep])
-                    flow_list.append(flow[keep])
+            pk, fk, _ = extract_flow_vectors(prev_gray, curr_gray, w, h)
+            if pk is not None:
+                pts_list.append(pk)
+                flow_list.append(fk)
             prev_gray = curr_gray
         if pts_list:
             cx, cy, cinl = fit_foe_ransac(np.vstack(pts_list), np.vstack(flow_list), w, h)
@@ -199,6 +214,87 @@ def check_foe_sanity(pitch_deg, yaw_deg, inliers, min_inliers=120,
     if abs(yaw_deg) > yaw_limit:
         return "REJECTED", f"yaw_out_of_range({yaw_deg:+.1f} > +-{yaw_limit:.0f})"
     return "OK", "ok"
+
+
+class OnlineCalibrator:
+    """Rolling EMA pitch/yaw calibrator gated by motion & outward-ray sanity checks.
+
+    Mirrors openpilot's online calibrationd concept for arbitrary uncalibrated
+    dashcams (no CAN speed / IMU required): accumulates a short sliding buffer
+    of 100 ms flow pairs while moving, runs outward-ray RANSAC, rejects stationary
+    or wild estimates, and smoothly tracks mount shifts over bumps and hills.
+    """
+
+    def __init__(self, w, h, hfov_deg=DEFAULT_HFOV_DEG, init_pitch=-4.0, init_yaw=0.0,
+                 ema_alpha=0.18, flow_stride=2, window_pairs=6, eval_every=2,
+                 min_pair_med_px=2.0, min_inliers=45, max_step_deg=1.5,
+                 pitch_range=(-20.0, 5.0), yaw_limit=25.0):
+        self.w = int(w)
+        self.h = int(h)
+        self.hfov_deg = float(hfov_deg)
+        self.pitch_deg = float(init_pitch)
+        self.yaw_deg = float(init_yaw)
+        self.ema_alpha = float(ema_alpha)
+        self.flow_stride = max(1, int(flow_stride))
+        self.eval_every = max(1, int(eval_every))
+        self.min_pair_med_px = float(min_pair_med_px)
+        self.min_inliers = int(min_inliers)
+        self.max_step_deg = float(max_step_deg)
+        self.pitch_range = pitch_range
+        self.yaw_limit = float(yaw_limit)
+
+        self._buf = deque(maxlen=max(1, int(window_pairs)))
+        self._prev_gray = None
+        self._frame_count = 0
+        self._pair_count = 0
+        self.valid_updates = 0
+        self.last_inliers = 0
+        self.status = "INIT"
+
+    def update(self, frame):
+        """Process one prepared 20 Hz frame and return (pitch_deg, yaw_deg, status)."""
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        self._frame_count += 1
+        if self._prev_gray is None:
+            self._prev_gray = gray
+            self.status = "CALIBRATING"
+            return self.pitch_deg, self.yaw_deg, self.status
+
+        if (self._frame_count - 1) % self.flow_stride != 0:
+            return self.pitch_deg, self.yaw_deg, self.status
+
+        pk, fk, med_mag = extract_flow_vectors(self._prev_gray, gray, self.w, self.h)
+        self._prev_gray = gray
+        if med_mag < self.min_pair_med_px or pk is None:
+            self.status = "FROZEN_STOP"
+            return self.pitch_deg, self.yaw_deg, self.status
+
+        self._buf.append((pk, fk))
+        self._pair_count += 1
+        if self._pair_count % self.eval_every != 0 or len(self._buf) < 2:
+            self.status = "ONLINE_OK" if self.valid_updates >= 4 else "CALIBRATING"
+            return self.pitch_deg, self.yaw_deg, self.status
+
+        all_p = np.vstack([p for p, _ in self._buf])
+        all_f = np.vstack([f for _, f in self._buf])
+        fx, fy, inl = fit_foe_ransac(all_p, all_f, self.w, self.h)
+        p_cand, y_cand = foe_to_pitch_yaw(fx, fy, self.w, self.h, self.hfov_deg)
+        ok, reason = check_foe_sanity(
+            p_cand, y_cand, inl, min_inliers=self.min_inliers,
+            pitch_range=self.pitch_range, yaw_limit=self.yaw_limit,
+        )
+        self.last_inliers = inl
+        if ok != "OK":
+            self.status = f"HOLD({reason.split('(')[0]})"
+            return self.pitch_deg, self.yaw_deg, self.status
+
+        dp = float(np.clip(self.ema_alpha * (p_cand - self.pitch_deg), -self.max_step_deg, self.max_step_deg))
+        dy = float(np.clip(self.ema_alpha * (y_cand - self.yaw_deg), -self.max_step_deg, self.max_step_deg))
+        self.pitch_deg += dp
+        self.yaw_deg += dy
+        self.valid_updates += 1
+        self.status = "ONLINE_OK" if self.valid_updates >= 4 else "CALIBRATING"
+        return self.pitch_deg, self.yaw_deg, self.status
 
 
 def main():

@@ -18,8 +18,8 @@ Read the full write-up in [REPORT.md](REPORT.md) or the [web report with videos]
 ## Run it yourself
 
 ```powershell
-# 1. Fetch and SHA256-verify both small (70 MB) and big (792 MB) models
-.venv\Scripts\python.exe src\download_model.py
+# 1. Fetch and SHA256-verify small (70 MB), big (792 MB), and Apache-2.0 rtdetr (83 MB)
+.venv\Scripts\python.exe src\download_model.py --models small big rtdetr
 
 # 2. Run the CPU-only unit tests (no GPU or weights required; use requirements-cpu.txt on Linux/CPU)
 .venv\Scripts\python.exe -m unittest discover -s tests -v
@@ -30,10 +30,13 @@ Read the full write-up in [REPORT.md](REPORT.md) or the [web report with videos]
 # 4. Estimate camera pitch and yaw from optical flow on any driving clip
 .venv\Scripts\python.exe src\calibrate.py data\raw\videos\himalaya_zojila_25s.mp4 --save results\comparisons\foe_zojila.jpg
 
-# 5. Run the big model on a video (paced at 20 Hz, auto pitch+yaw, RHD = drive on left)
-.venv\Scripts\python.exe src\run_model.py --model big --rhd --auto-foe --source data\raw\videos\road_guwahati.mp4 --start-sec 165 --frames 300
+# 5. Run the big model on a video with rolling online EMA calibration (--online-cal)
+.venv\Scripts\python.exe src\run_model.py --model big --rhd --online-cal --source data\raw\videos\road_guwahati.mp4 --start-sec 165 --frames 300
 
-# 6. Run the 20 Hz multi-window benchmark and regenerate summary tables
+# 6. Run India VRU failure audit + optional DPDP face/plate privacy blur (Apache-2.0 RT-DETR)
+.venv\Scripts\python.exe src\audit_vru.py --source data\raw\videos\blr_city_dashcam_25s.mp4 --rhd --online-cal --blur-privacy --save-image results\comparisons\audit_blr_vru.jpg
+
+# 7. Run the 20 Hz multi-window benchmark and regenerate summary tables
 .venv\Scripts\python.exe src\eval_batch.py --models small big --windows 2 --max-frames 250 --repro-check --save-shots --out-csv results\eval_track_a.csv --out-md results\REPORT_AUTO.md
 .venv\Scripts\python.exe src\summarize.py --csv results\eval_track_a.csv --manifest data\manifest.csv --out-md results\REPORT_AUTO.md
 ```
@@ -49,15 +52,16 @@ LICENSE                   # MIT for code and docs
 requirements.txt          # Pinned Windows CUDA 12.3 runtime dependencies
 requirements-cpu.txt      # Cross-platform CPU / CI dependencies
 src/
-  run_model.py            # Small/big ONNX runner (20 Hz, CUDA IOBinding, FOE sanity, RHD)
+  run_model.py            # Small/big ONNX runner (20 Hz, CUDA IOBinding, --online-cal, RHD)
   video_io.py             # Shared EXIF/portrait prep and 20 Hz timestamp resampling
-  calibrate.py            # Chunked outward-ray RANSAC FOE estimator and sanity guard
+  calibrate.py            # Chunked outward-ray RANSAC FOE + OnlineCalibrator rolling EMA
+  audit_vru.py            # Apache-2.0 RT-DETR VRU blind-spot auditor + face/plate blur
   eval_batch.py           # 20 Hz multi-window evaluator (manifest bounds, drop streaks, repro)
   summarize.py            # Tier-level aggregator driven by data/manifest.csv
-  download_model.py       # Hugging Face downloader + SHA256 verifier for small and big models
+  download_model.py       # Hugging Face downloader + SHA256 verifier (small, big, rtdetr)
   fetch_clips.py          # Manifest-driven YouTube clip downloader/cutter (yt-dlp + ffmpeg)
 tests/
-  test_core.py            # 23 CPU-only unit tests (runs in GitHub Actions CI)
+  test_core.py            # 26 CPU-only unit tests (runs in GitHub Actions CI)
 data/
   manifest.csv            # Clip metadata, windows, exclusions, tags, and source IDs
 results/

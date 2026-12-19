@@ -22,6 +22,6 @@ jobs:
           pip install -r requirements-cpu.txt
       - name: Import smoke check
         run: |
-          python -c "import sys; sys.path.insert(0, 'src'); import video_io, calibrate, run_model, eval_batch, summarize, download_model, fetch_clips; print('imports OK')"
+          python -c "import sys; sys.path.insert(0, 'src'); import video_io, calibrate, run_model, audit_vru, eval_batch, summarize, download_model, fetch_clips; print('imports OK')"
       - name: Run CPU unit tests
         run: python -m unittest discover -s tests -v

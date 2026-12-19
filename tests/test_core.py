@@ -16,6 +16,7 @@ SRC_DIR = os.path.join(ROOT_DIR, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
+import audit_vru as av  # noqa: E402
 import calibrate as cal  # noqa: E402
 import eval_batch as eb  # noqa: E402
 import fetch_clips as fc  # noqa: E402
@@ -236,6 +237,69 @@ class TestManifestAndFetch(unittest.TestCase):
     def test_parse_youtube_source_ref(self):
         self.assertEqual(fc.parse_youtube_source_ref("youtube:N4ibi3yPtXQ@02:00-02:25"), ("N4ibi3yPtXQ", 120, 145))
         self.assertIsNone(fc.parse_youtube_source_ref("local:road_guwahati.mp4"))
+
+
+class TestOnlineCalAndVruAudit(unittest.TestCase):
+    def test_online_calibrator_freezes_on_stop_and_converges_on_expansion(self):
+        import cv2
+        w, h = 640, 360
+        oc = cal.OnlineCalibrator(w, h, hfov_deg=60.0, init_pitch=-4.0, init_yaw=0.0)
+        rng = np.random.default_rng(123)
+        base = np.zeros((h, w), dtype=np.uint8)
+        for _ in range(90):
+            x, y = int(rng.integers(40, w - 40)), int(rng.integers(60, h - 50))
+            cv2.circle(base, (x, y), 4, 230, -1)
+
+        # Identical stationary frames must trigger FROZEN_STOP with zero angle drift
+        for _ in range(5):
+            p, y, st = oc.update(base)
+        self.assertEqual(st, "FROZEN_STOP")
+        self.assertEqual((p, y), (-4.0, 0.0))
+
+        # Radial expansion centered below center (320, 260) -> negative pitch < -4.0
+        foe = np.array([320.0, 260.0])
+        m_exp = np.array([[1.05, 0.0, -0.05 * foe[0]], [0.0, 1.05, -0.05 * foe[1]]], dtype=np.float32)
+        f_curr = base
+        for _ in range(8):
+            nxt = cv2.warpAffine(f_curr, m_exp, (w, h), flags=cv2.INTER_LINEAR)
+            p_now, _, _ = oc.update(f_curr)
+            _, _, _ = oc.update(nxt)  # stride=2 step
+            f_curr = base if np.count_nonzero(nxt) < 50 else nxt
+        self.assertLess(oc.pitch_deg, -4.0)
+
+    def test_decode_rtdetr_outputs_filters_non_road_classes(self):
+        logits = np.full((1, 300, 80), -10.0, dtype=np.float32)
+        boxes = np.zeros((1, 300, 4), dtype=np.float32)
+        logits[0, 0, 0] = 3.0   # person (~0.95)
+        boxes[0, 0] = [0.5, 0.5, 0.1, 0.2]
+        logits[0, 1, 8] = 5.0   # boat (non-road class -> filtered out)
+        boxes[0, 1] = [0.5, 0.5, 0.3, 0.3]
+        logits[0, 2, 3] = -2.0  # low-confidence motorbike -> filtered out
+        boxes[0, 2] = [0.5, 0.5, 0.1, 0.2]
+        dets = av.decode_rtdetr_outputs(logits, boxes, 640, 360, conf_thresh=0.45)
+        self.assertEqual(len(dets), 1)
+        self.assertEqual(dets[0]["label"], "person")
+        self.assertTrue(dets[0]["is_vru"])
+
+    def test_classify_frame_risk_and_privacy_blur(self):
+        outs = {
+            "lane_lines_prob": np.array([0.0, 0.1, 0.0, 0.9, 0.0, 0.9, 0.0, 0.1]),
+            "lead_prob": np.array([0.1, 0.05, 0.02]),
+            "road_edges_stds": np.ones((2, 33, 2)) * 1.0,
+        }
+        dets = [{"cls_id": 3, "label": "motorbike", "score": 0.72, "box": (280, 180, 340, 260), "is_vru": True, "area_frac": 0.02},
+                {"cls_id": 0, "label": "person", "score": 0.85, "box": (50, 100, 90, 200), "is_vru": True, "area_frac": 0.017}]
+        risk = av.classify_frame_risk(outs, dets, 640, 360)
+        self.assertIn("vru_blind_spot", risk["reasons"])
+        outs["lead_prob"][0] = 0.85
+        risk2 = av.classify_frame_risk(outs, dets, 640, 360)
+        self.assertNotIn("vru_blind_spot", risk2["reasons"])
+
+        img = np.full((360, 640, 3), 128, dtype=np.uint8)
+        img[105:130, 55:85] = 250  # head pattern
+        blurred = av.apply_privacy_blur(img, dets)
+        self.assertEqual(int(blurred[10, 10, 0]), 128)  # background untouched
+        self.assertNotEqual(int(blurred[106, 56, 0]), 250)  # face ROI blurred
 
 
 if __name__ == "__main__":

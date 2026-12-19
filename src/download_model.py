@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Download and SHA256-verify comma.ai openpilot ONNX driving models (`small` and `big`).
+"""Download and SHA256-verify openpilot ONNX models (`small`, `big`) and Apache-2.0 `rtdetr`.
 
 Models:
-  small: 69.7 MB FP32 supercombo from commaai/openpilot-lfs bucket
-  big:   792.4 MB FP16 supercombo (chestnut build) from commaai/openpilot_driving_models
+  small:  69.7 MB FP32 supercombo from commaai/openpilot-lfs bucket (MIT)
+  big:    792.4 MB FP16 supercombo from commaai/openpilot_driving_models (MIT)
+  rtdetr: 82.6 MB RT-DETR R18vd COCO+Objects365 ONNX (Apache-2.0)
 
 Usage:
   .venv\\Scripts\\python.exe src\\download_model.py
-  .venv\\Scripts\\python.exe src\\download_model.py --models big
+  .venv\\Scripts\\python.exe src\\download_model.py --models big rtdetr
   .venv\\Scripts\\python.exe src\\download_model.py --verify-only
 """
 import argparse
@@ -38,6 +39,15 @@ MODELS = {
         "bytes": 792_430_559,
         "sha256": "87FE86CA0813C099EFDDF9173BA503BE2E40EA4C5362C36812A44141F4CB07D4",
         "dest": os.path.join(MODELS_DIR, "big_driving_supercombo.onnx"),
+    },
+    "rtdetr": {
+        "url": (
+            "https://huggingface.co/onnx-community/rtdetr_r18vd_coco_o365/resolve/main/"
+            "onnx/model.onnx"
+        ),
+        "bytes": 82_572_357,
+        "sha256": "6C74A62251534F427294342508A162A7CD142418B4DD6222D0D0198851724BFA",
+        "dest": os.path.join(MODELS_DIR, "rtdetr_r18vd.onnx"),
     },
 }
 

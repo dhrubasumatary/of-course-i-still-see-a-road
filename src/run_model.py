@@ -558,7 +558,9 @@ def main():
     ap.add_argument("--pitch-deg", type=float, default=-4.0, help="camera pitch, degrees (negative aims horizon DOWN at road)")
     ap.add_argument("--yaw-deg", type=float, default=0.0, help="camera yaw, degrees (positive aims RIGHT)")
     ap.add_argument("--auto-foe", action="store_true",
-                    help="estimate pitch+yaw from video optical-flow vanishing point (works on unmarked roads!)")
+                    help="estimate one-shot pitch+yaw from optical-flow vanishing point")
+    ap.add_argument("--online-cal", action="store_true",
+                    help="enable rolling online EMA pitch+yaw tracking frame-by-frame (TSP SDK mode)")
     ap.add_argument("--auto-pitch", action=argparse.BooleanOptionalAction, default=True,
                     help="calibrate camera pitch on the first frame by lane confidence (default: on)")
     ap.add_argument("--rhd", action="store_true", help="right-hand-drive traffic (India/UK/Japan: drive on left)")
@@ -622,12 +624,16 @@ def main():
     conv_tag = "RHD" if args.rhd else "LHD"
     action_t = np.array([[args.lat_t, args.long_t]], dtype=np.float32)
 
-    # camera pitch/yaw calibration (optical-flow FOE works on unmarked roads & tilted dashcams)
+    # camera pitch/yaw calibration (optical-flow FOE or rolling online EMA)
     pitch_deg = args.pitch_deg
     yaw_deg = args.yaw_deg
     pending_raw = None
     foe_ok = False
-    if args.auto_foe and not is_image and os.path.isfile(args.source):
+    online_cal = None
+    cal_tag = ""
+    if args.online_cal and not is_image:
+        print(f"online-cal: rolling EMA pitch+yaw enabled (init p={pitch_deg:+.1f} y={yaw_deg:+.1f} @hfov={args.hfov_deg:.0f})")
+    elif args.auto_foe and not is_image and os.path.isfile(args.source):
         from calibrate import check_foe_sanity, estimate_foe, foe_to_pitch_yaw
         fx, fy, fw, fh, inl = estimate_foe(
             args.source, start_sec=args.start_sec,
@@ -643,7 +649,7 @@ def main():
         else:
             print(f"auto-foe: rejected ({reason}); keeping pitch={pitch_deg:+.1f} yaw={yaw_deg:+.1f}")
 
-    if not foe_ok and args.auto_pitch:
+    if not args.online_cal and not foe_ok and args.auto_pitch:
         calib_raw = static_frame
         if calib_raw is None and cap is not None:
             ret, calib_raw = cap.read()
@@ -706,6 +712,14 @@ def main():
     pace_tag = f"{args.target_hz:.0f}Hz" if (args.target_hz and args.target_hz > 0) else "raw-fps"
     print(f"source: {src_name}  [{conv_tag}, {pace_tag}, hfov={args.hfov_deg:.0f}, pitch={pitch_deg:+.1f}deg, yaw={yaw_deg:+.1f}deg, portrait={args.portrait_mode}]  (ESC/q to quit)")
     for frame in iter_frames():
+        if args.online_cal and not is_image:
+            if online_cal is None:
+                from calibrate import OnlineCalibrator
+                online_cal = OnlineCalibrator(
+                    frame.shape[1], frame.shape[0], hfov_deg=args.hfov_deg,
+                    init_pitch=args.pitch_deg, init_yaw=args.yaw_deg,
+                )
+            pitch_deg, yaw_deg, cal_tag = online_cal.update(frame)
         m, m_wide = warp_matrices(frame.shape[1], frame.shape[0], args.hfov_deg, pitch_deg, args.no_warp, yaw_deg=yaw_deg)
         # single camera -> both slots, like modeld's 1-cam mode (different warps)
         new_img = np.stack([pack_frame(frame, m), pack_frame(frame, m_wide)])
@@ -729,8 +743,9 @@ def main():
         lead_v_kmh = outs["lead"][lead_i, 0, 2] * 3.6
         if abs(lead_v_kmh) < 0.5:
             lead_v_kmh = 0.0
+        cal_hud = f" [{cal_tag}]" if cal_tag else ""
         hud = [
-            f"openpilot {model_tag} | {provider} | {ms:.0f}ms | {conv_tag} {pace_tag} | p{pitch_deg:+.1f} y{yaw_deg:+.1f} fov{args.hfov_deg:.0f} | f{n}",
+            f"openpilot {model_tag} | {provider} | {ms:.0f}ms | {conv_tag} {pace_tag}{cal_hud} | p{pitch_deg:+.1f} y{yaw_deg:+.1f} fov{args.hfov_deg:.0f} | f{n}",
             f"speed(plan) {plan_v_kmh:.0f} km/h  accel {plan_a_disp:+.1f} m/s2",
             f"lane L p={lane_probs[1]:.2f} y={outs['lane_lines'][1,0,0]:+.1f}m | "
             f"R p={lane_probs[2]:.2f} y={outs['lane_lines'][2,0,0]:+.1f}m",
