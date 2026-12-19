@@ -284,15 +284,22 @@ class TestOnlineCalAndVruAudit(unittest.TestCase):
     def test_classify_frame_risk_and_privacy_blur(self):
         outs = {
             "lane_lines_prob": np.array([0.0, 0.1, 0.0, 0.9, 0.0, 0.9, 0.0, 0.1]),
-            "lead_prob": np.array([0.1, 0.05, 0.02]),
+            "lead_prob": np.array([0.95, 0.05, 0.02]),
+            "lead": np.array([[[25.0, 0.0, 10.0, 0.0]] * 6, [[80.0, 0.0, 0.0, 0.0]] * 6, [[90.0, 0.0, 0.0, 0.0]] * 6]),
             "road_edges_stds": np.ones((2, 33, 2)) * 1.0,
         }
-        dets = [{"cls_id": 3, "label": "motorbike", "score": 0.72, "box": (280, 180, 340, 260), "is_vru": True, "area_frac": 0.02},
+        m = rm.warp_matrix(640, 360, 60.0, -4.0, rm.MED_FL, rm.MED_CX, rm.MED_CY)
+        # Motorbike on left (box ~[70..160]) does NOT overlap centered truck lead box even when lead_prob=0.95
+        dets = [{"cls_id": 3, "label": "motorbike", "score": 0.72, "box": (70, 180, 160, 270), "is_vru": True, "area_frac": 0.035},
                 {"cls_id": 0, "label": "person", "score": 0.85, "box": (50, 100, 90, 200), "is_vru": True, "area_frac": 0.017}]
-        risk = av.classify_frame_risk(outs, dets, 640, 360)
+        risk = av.classify_frame_risk(outs, dets, 640, 360, m_model2src=m)
         self.assertIn("vru_blind_spot", risk["reasons"])
-        outs["lead_prob"][0] = 0.85
-        risk2 = av.classify_frame_risk(outs, dets, 640, 360)
+        self.assertEqual(len(risk["blind_vrus"]), 2)
+
+        # When openpilot's lead box overlaps the VRU box itself, blind_vrus suppresses it cleanly
+        lb = av.openpilot_lead_boxes_src(outs, m, 640, 360)[0]
+        dets_covered = [{"cls_id": 3, "label": "motorbike", "score": 0.72, "box": lb, "is_vru": True, "area_frac": 0.02}]
+        risk2 = av.classify_frame_risk(outs, dets_covered, 640, 360, m_model2src=m)
         self.assertNotIn("vru_blind_spot", risk2["reasons"])
 
         img = np.full((360, 640, 3), 128, dtype=np.uint8)

@@ -564,25 +564,32 @@
       I also tested patching the single CPU-fallback <code>ReduceMax</code> op so ORT CUDA Graph could capture the full graph (<code>11.6 ms</code>), then dropped it because ONNX Runtime 1.20.2 produced numerical output drift and hung during capture on this Windows driver.
     </p>
     <p>
-      Main limitations remaining: unknown YouTube dashcams assume <code>hfov_deg = 60&deg;</code>, and Focus of Expansion calibration runs once per 25-second window instead of continuously tracking pitch changes across speed bumps and hills.
+      Main limitations remaining in batch evaluation: unknown YouTube dashcams assume <code>hfov_deg = 60&deg;</code> without wide-angle lens undistortion, and batch tables compute one static Focus of Expansion per 25-second window. For live tilted or bumpy fleet clips, <code>OnlineCalibrator</code> (<code>--online-cal</code>) tracks <code>pitch</code> and <code>yaw</code> continuously frame-by-frame via clamped optical-flow EMA.
     </p>
 
     <section class="audit-box" id="audit">
       <h2>For Indian telematics &amp; dashcam teams</h2>
       <p>
-        Crooked windshield mounts and dense two-wheeler/auto-rickshaw traffic cause constant false FCW/LDW triggers across fleet dashcams. This pipeline pairs rolling online optical-flow calibration (<code>OnlineCalibrator</code> in <code>src/calibrate.py</code>) with an Apache-2.0 <code>RT-DETR</code> India VRU failure auditor (<code>src/audit_vru.py</code>, zero AGPL-3.0 or CC-BY-NC dependencies, built-in face &amp; plate blurring for DPDP safety).
+        Crooked windshield mounts and dense two-wheeler/auto-rickshaw traffic cause constant false FCW/LDW triggers across fleet dashcams. This pipeline pairs continuous rolling calibration (<code>OnlineCalibrator</code> in <code>src/calibrate.py</code>) with an Apache-2.0 <code>RT-DETR</code> India VRU failure auditor (<code>src/audit_vru.py</code>, zero AGPL-3.0 or CC-BY-NC dependencies, built-in face &amp; plate blurring for DPDP safety).
       </p>
+      <figure>
+        <img src="img/audit_blr_vru.jpg" alt="Bengaluru mixed traffic VRU audit with privacy blur and online calibration">
+        <figcaption><strong>Live Track A audit output (<code>blr_city_dashcam</code>, 20 Hz):</strong> Openpilot locks onto the truck ahead (magenta lead box, <code>lead=1.00</code>) while Apache-2.0 <code>RT-DETR</code> detects the two adjacent scooters and riders (blurred faces/plates, red/yellow boxes, <code>blind=5</code>) alongside converged online calibration (<code>ONLINE_OK p-7.6 y-2.6</code>).</figcaption>
+      </figure>
       <p>
-        Send one raw <code>10-25 s</code> dashcam clip (any mounting angle, night, monsoon, or congested corridor) and receive back calibrated <code>20 Hz</code> overlays, VRU blind-spot logs, and a clean failure-mode breakdown.
+        Send one raw <code>10-25 s</code> dashcam clip (any mounting angle, night, monsoon, or congested corridor) and receive back calibrated <code>20 Hz</code> overlays, per-box VRU blind-spot logs, and a clean failure-mode breakdown.
       </p>
-      <a class="cta-btn" href="https://github.com/dhrubasumatary/of-course-i-still-see-a-road/issues/new?title=Dashcam+Calibration+%26+Failure+Audit+Request&amp;body=Fleet+%2F+camera+model%3A%0AClip+FPS+%26+issue+(alert+fatigue%2C+tilted+mount%2C+VRU+misses)%3A%0AClip+link+(10-25s)%3A">
+      <a class="cta-btn" href="mailto:propmptmafiainc@gmail.com?subject=Indian%20Dashcam%20Calibration%20%26%20Failure%20Audit%20Request&amp;body=Company%20%2F%20Fleet%3A%0ACamera%20model%20%2F%20clip%20FPS%3A%0AIssue%20(alert%20fatigue%2C%20crooked%20mount%2C%20VRU%20misses)%3A%0APrivate%20clip%20link%20(10-25s)%3A">
         Request a free 1-hour Indian dashcam calibration &amp; failure audit
       </a>
+      <p class="small-note" style="margin-top:10px; margin-bottom:0;">
+        Direct email for private fleet clips: <a href="mailto:propmptmafiainc@gmail.com">propmptmafiainc@gmail.com</a> (nothing submitted publicly).
+      </p>
     </section>
 
     <h2>9. Reproduce</h2>
     <p>
-      Source code, 17 CPU-only unit tests, pinned requirements, and video timestamps (<code>data/manifest.csv</code>) live in the <a href="https://github.com/dhrubasumatary/of-course-i-still-see-a-road">GitHub repository</a>.
+      Source code, 26 CPU-only unit tests (CI verified on Linux), pinned requirements, and video timestamps (<code>data/manifest.csv</code>) live in the <a href="https://github.com/dhrubasumatary/of-course-i-still-see-a-road">GitHub repository</a>.
     </p>
     <pre><code>.venv\Scripts\python.exe src\download_model.py
 .venv\Scripts\python.exe -m unittest discover -s tests -v

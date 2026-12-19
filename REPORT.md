@@ -97,7 +97,7 @@ Running ONNX Runtime's `sess.run()` naively copied the model's 8.4 MB recurrent 
 
 I also tried patching the one CPU-fallback `ReduceMax` node so ORT CUDA Graph would run (11.6 ms), then threw it out because ORT 1.20.2 produced numeric drift on the outputs and hung on capture on this driver.
 
-Main limit left: horizontal field of view (`hfov_deg`) is assumed to be `60 deg` across unknown dashcams, and `FOE` is computed once per window instead of dynamically tracking pitch over hills and speed bumps.
+Main limit left: horizontal field of view (`hfov_deg`) is assumed to be `60 deg` with zero radial undistortion across wide-angle dashcams. For live bumpy/tilted dashcams, [`src/calibrate.py`](src/calibrate.py) (`OnlineCalibrator`, `--online-cal` in `src/run_model.py`) now updates `pitch` and `yaw` continuously frame-by-frame instead of relying on the single per-window static `FOE` used in batch tables.
 
 ## Reproduce
 

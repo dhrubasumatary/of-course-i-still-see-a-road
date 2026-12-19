@@ -64,7 +64,7 @@ VRU_LABELS = {"person", "bicycle", "motorbike", "dog", "horse", "sheep", "cow"}
 VEHICLE_LABELS = {"car", "bus", "truck", "motorbike"}
 
 
-def decode_rtdetr_outputs(logits, pred_boxes, img_w, img_h, conf_thresh=0.38, class_map=ROAD_CLASSES):
+def decode_rtdetr_outputs(logits, pred_boxes, img_w, img_h, conf_thresh=0.40, class_map=ROAD_CLASSES):
     """Decode RT-DETR `(300, 80)` logits and normalized `(cx, cy, w, h)` boxes."""
     lg = logits[0] if logits.ndim == 3 else logits
     bx = pred_boxes[0] if pred_boxes.ndim == 3 else pred_boxes
@@ -79,6 +79,8 @@ def decode_rtdetr_outputs(logits, pred_boxes, img_w, img_h, conf_thresh=0.38, cl
         if sc < conf_thresh or cid_i not in class_map:
             continue
         cx, cy, bw, bh = float(box[0]), float(box[1]), float(box[2]), float(box[3])
+        if cy > 0.88 and bh < 0.20:  # ignore ego dashboard hood ornaments/reflections
+            continue
         x1 = int(np.clip((cx - bw / 2.0) * img_w, 0, img_w))
         y1 = int(np.clip((cy - bh / 2.0) * img_h, 0, img_h))
         x2 = int(np.clip((cx + bw / 2.0) * img_w, 0, img_w))
@@ -98,12 +100,64 @@ def decode_rtdetr_outputs(logits, pred_boxes, img_w, img_h, conf_thresh=0.38, cl
     return dets
 
 
-def classify_frame_risk(outs, dets, img_w, img_h, pitch_status="OK"):
-    """Identify openpilot blind spots and failure causes on one 20 Hz frame."""
+def box_iou_and_containment(box_a, box_b):
+    """Compute (iou, containment_in_b) between two `(x1, y1, x2, y2)` boxes."""
+    ax1, ay1, ax2, ay2 = box_a
+    bx1, by1, bx2, by2 = box_b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    if inter <= 0:
+        return 0.0, 0.0
+    area_a = max(1, (ax2 - ax1) * (ay2 - ay1))
+    area_b = max(1, (bx2 - bx1) * (by2 - by1))
+    iou = inter / float(area_a + area_b - inter)
+    contain = inter / float(area_a)
+    return float(iou), float(contain)
+
+
+def openpilot_lead_boxes_src(outs, m_model2src, img_w, img_h, prob_thresh=0.35):
+    """Project confident openpilot 3D lead predictions into source-frame `[x1, y1, x2, y2]`."""
+    boxes = []
+    for i in range(3):
+        prob = float(outs["lead_prob"][i])
+        if prob < prob_thresh:
+            continue
+        x, y, _, _ = outs["lead"][i, 0]
+        if not (2.0 < x < 120.0):
+            continue
+        c_model = rm.calib_to_model_px(np.array([[float(x), float(y), 0.55]]))[0]
+        bw = rm.MED_FL * 1.8 / float(x)
+        bh = rm.MED_FL * 1.5 / float(x)
+        corners_model = np.array([
+            [c_model[0] - bw / 2.0, c_model[1] - bh / 2.0],
+            [c_model[0] + bw / 2.0, c_model[1] + bh / 2.0],
+        ])
+        pts = rm.model_px_to_src(corners_model, m_model2src)
+        x1 = int(np.clip(min(pts[0, 0], pts[1, 0]), 0, img_w))
+        y1 = int(np.clip(min(pts[0, 1], pts[1, 1]), 0, img_h))
+        x2 = int(np.clip(max(pts[0, 0], pts[1, 0]), 0, img_w))
+        y2 = int(np.clip(max(pts[0, 1], pts[1, 1]), 0, img_h))
+        if x2 > x1 + 2 and y2 > y1 + 2:
+            boxes.append((x1, y1, x2, y2))
+    return boxes
+
+
+def classify_frame_risk(outs, dets, img_w, img_h, m_model2src=None, pitch_status="OK"):
+    """Identify openpilot blind spots and failure causes on one 20 Hz frame.
+
+    Checks whether each near-corridor VRU actually overlaps an active openpilot
+    projected lead box (IoU >= 0.15 or > 35% contained), rather than suppressing
+    all alerts whenever openpilot tracks a different truck/car elsewhere.
+    """
     lp = outs["lane_lines_prob"][1::2]
     both_lanes = float(lp[1]) > 0.5 and float(lp[2]) > 0.5
     lead_p = float(np.max(outs["lead_prob"]))
     edge_std = float(np.median(outs["road_edges_stds"][:, 4:18, 0]))
+    if m_model2src is not None:
+        lead_boxes = openpilot_lead_boxes_src(outs, m_model2src, img_w, img_h)
+    else:
+        lead_boxes = []
 
     reasons = []
     blind_vrus = []
@@ -115,8 +169,14 @@ def classify_frame_risk(outs, dets, img_w, img_h, pitch_status="OK"):
             x1, y1, x2, y2 = d["box"]
             cx = 0.5 * (x1 + x2) / max(1, img_w)
             rel_h = (y2 - y1) / max(1, img_h)
-            if 0.22 <= cx <= 0.78 and (rel_h >= 0.06 or d["area_frac"] >= 0.004):
-                if lead_p < 0.35:
+            if 0.10 <= cx <= 0.90 and (rel_h >= 0.06 or d["area_frac"] >= 0.004):
+                covered = False
+                for lb in lead_boxes:
+                    iou, contain = box_iou_and_containment(d["box"], lb)
+                    if iou >= 0.15 or contain >= 0.35:
+                        covered = True
+                        break
+                if not covered and (m_model2src is not None or lead_p < 0.35):
                     blind_vrus.append(d)
 
     if blind_vrus:
@@ -186,7 +246,7 @@ def draw_vru_boxes(img, dets, blind_vrus):
 class RtdetrDetector:
     """Apache-2.0 RT-DETR R18vd ONNX runner."""
 
-    def __init__(self, model_path=RTDETR_DEFAULT, cpu=False, conf_thresh=0.38):
+    def __init__(self, model_path=RTDETR_DEFAULT, cpu=False, conf_thresh=0.40):
         if not os.path.isfile(model_path):
             raise FileNotFoundError(f"RT-DETR ONNX missing ({model_path}). Run: python src/download_model.py --models rtdetr")
         so = ort.SessionOptions()
@@ -217,8 +277,8 @@ def main():
     ap.add_argument("--online-cal", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--start-sec", type=float, default=0.0)
     ap.add_argument("--frames", type=int, default=200)
-    ap.add_argument("--det-stride", type=int, default=2, help="run RT-DETR every N 20Hz steps (default 2 = 10Hz)")
-    ap.add_argument("--conf", type=float, default=0.38)
+    ap.add_argument("--det-stride", type=int, default=1, help="run RT-DETR every N 20Hz steps (default 1 = 20Hz)")
+    ap.add_argument("--conf", type=float, default=0.40)
     ap.add_argument("--blur-privacy", action="store_true", help="blur detected person faces & vehicle plates")
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--save-image", default="")
@@ -277,7 +337,7 @@ def main():
         if n % max(1, args.det_stride) == 0:
             last_dets = det.detect(frame)
 
-        risk = classify_frame_risk(outs, last_dets, fw, fh, pitch_status=cal_status)
+        risk = classify_frame_risk(outs, last_dets, fw, fh, m_model2src=m, pitch_status=cal_status)
         if n >= 10:
             both_ok_frames += int(risk["both_lanes"])
             if risk["blind_vrus"]:
@@ -292,15 +352,16 @@ def main():
         warped = cv2.warpPerspective(vis_base, m, (rm.MODEL_W, rm.MODEL_H),
                                      flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
         hud = [
-            f"audit 20Hz | {cal_status} p{pitch_deg:+.1f} y{yaw_deg:+.1f} | f{n}",
-            f"bothLanes={risk['both_lanes']} lead={risk['lead_p']:.2f} edgeStd={risk['edge_std']:.2f}m",
-            f"rtdetr={det.provider} | dets={len(last_dets)} blindVRU={len(risk['blind_vrus'])} | tags={','.join(risk['reasons']) or 'ok'}",
+            f"{cal_status} p{pitch_deg:+.1f} y{yaw_deg:+.1f} f{n}",
+            f"lanes={risk['both_lanes']} lead={risk['lead_p']:.2f}",
+            f"vru={len([d for d in last_dets if d['is_vru']])} blind={len(risk['blind_vrus'])}",
         ]
         ann = rm.draw_overlay(vis_base, outs, m, warped, hud)
         draw_vru_boxes(ann, last_dets, risk["blind_vrus"])
         last_annotated = ann
-        if risk["blind_vrus"] and (len(risk["blind_vrus"]) > peak_blind[0]):
-            peak_blind = (len(risk["blind_vrus"]), ann)
+        score_shot = len(risk["blind_vrus"]) * 10 + len([d for d in last_dets if d["is_vru"]])
+        if risk["blind_vrus"] and (score_shot > peak_blind[0]):
+            peak_blind = (score_shot, ann)
 
         if args.save_video:
             if writer is None:
